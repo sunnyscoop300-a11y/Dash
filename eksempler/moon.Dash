@@ -1,0 +1,537 @@
+#!/usr/bin/env dsh
+# moon.Dash 🌙 — natlig høst fra Suno: henter dine Suno-sange med cover og tags
+# bob-navn: Moon
+# bob-kategori: program
+# bob-farve: #6c3ad6
+# bob-om: Henter dine Suno-sange ned under månen med cover og tags. Spærrer Suno en sang, åbner Moon usesuno for dig og lægger sangen på plads bagefter.
+#
+#   moon https://suno.com/s/bHxYeKbG3Q5mFvUJ      én sang (kort link, /song/-link eller bare ID'et)
+#   moon link1 link2 link3                       flere på én gang
+#   moon -f sange.txt                            links fra en fil (ét pr. linje)
+#   moon "Boom Like a Monster"                   søg på navnet i din Suno-profil
+#   moon                                         spørger efter et link
+#
+# Hver sang er en stjerne, der hentes ned under månen. Jo flere der lander,
+# jo fyldigere bliver månen til sidst. Sangene lander i Musik/Suno som
+# "Kunstner - Titel.mp3" med cover og tags. Samme motor som peng.
+# Kræver: curl jq ffmpeg
+
+let home  = env("HOME", "")
+let tmp   = "{home}/.cache/moon"
+let conf  = "{home}/.config/peng"
+let hfil  = "{conf}/handle"
+let UA    = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"
+let API   = "https://studio-api.prod.suno.com/api"
+# ── nattehimlens farver ──
+let MÅNE    = "\e[1;38;5;229m"    # måneskin
+let NAT     = "\e[38;5;111m"      # natteblå
+let STJERNE = "\e[38;5;189m"      # stjernelys
+let DIM     = "\e[2;38;5;146m"    # tåge
+let SKYGGE  = "\e[1;38;5;210m"    # formørkelse
+let R       = "\e[0m"
+let FASER   = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"]
+
+# jq gør det tunge arbejde: kunstneren ud af titlen, oprydning og filnavnet
+let META = [
+    'def html: gsub("&quot;"; "\"") | gsub("&#x27;|&#39;"; "\u0027") | gsub("&amp;"; "&");',
+    'def rens: gsub("[‘’]"; "\u0027") | gsub("[“”\":]"; "") | gsub("[/\\\\*?<>|]"; "_") | gsub("\\s+"; " ") | sub("^[. ]+"; "") | sub("[. ]+$"; "") | .[0:180];',
+    'def ren_titel: . as $o | (sub("\\s*[\"“]+[^\"“”]*[\"”]+\\s*$"; "") | sub("\\s*[(\\[][^)\\]]*(prod|produced|written|feat\\.? by|by:)[^)\\]]*[)\\]]\\s*$"; ""; "i")) | if . == "" then $o else . end;',
+    'def plads: gsub("[\u00a0\u2000-\u200b\u202f\u205f\u3000\ufeff]"; " ") | sub("^\\s+"; "") | sub("\\s+$"; "");',
+    'def uden_citat: sub("^[\"“”]+(?<x>.*?)[\"“”]+$"; "\(.x)") | sub("^\\s+"; "") | sub("\\s+$"; "");',
+    '(.title // "" | html | plads | sub("\\s*\\|\\s*Suno$"; "")) as $t',
+    '| (.display_name // .handle // "") as $p | (.image_large_url // .image_url // "") as $c | (.handle // "") as $h',
+    '| ( [$t | capture("^[\"“](?<t>.+?)[\"”]\\s*[Bb]y\\s+(?:Artist[:\\s]+)?(?<a>.+?)\\s*$")]',
+    '  + [$t | capture("^(?<a>.+?)\\s*[-–—.:|·]\\s*[\"“]+(?<t>.+?)[\"”]+\\s*$")]',
+    '  + [$t | capture("^(?<a>.+?)\\s+[-–—•·|]\\s+(?<t>.+?)\\s*$")]',
+    '  + [{t: $t, a: $p}] ) | .[0]',
+    '| (.t | plads | ren_titel | plads | uden_citat) as $tt | (.a | plads | uden_citat) as $a',
+    '| $a, $tt, $c, $h, (if $tt != "" and $a != "" then "\($a | rens) - \($tt | rens)" elif $tt != "" then ($tt | rens) else "" end), "SLUT"',
+]
+
+fn har(prog) {
+    return which(prog) != nil
+}
+
+# hvor sangene gemmes: telefonens Musik-mappe hvis termux-setup-storage er kørt
+fn musikmappe() {
+    let m = env("PENG_MAPPE", "")
+    if m != "" { return m }
+    if is_dir("{home}/storage/music") { return "{home}/storage/music/Suno" }
+    if is_dir("{home}/storage/shared/Music") { return "{home}/storage/shared/Music/Suno" }
+    return "{home}/Music/suno"
+}
+
+# første UUID i en fil, eller ""
+fn uuid_i(fil) {
+    try grep -oiE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' $fil > "{tmp}/uuid.txt" 2> /dev/null
+    let l = read("{tmp}/uuid.txt").trim().lines()
+    if l.len == 0 { return "" }
+    return l[0].lower()
+}
+
+# hent med browser-headers (Suno afviser ellers)
+fn hent(url, ud) {
+    rm -f $ud
+    try curl -sSL --max-time 30 -A $UA -e "https://suno.com/" -H "Origin: https://suno.com" -o $ud $url 2> /dev/null
+    return status == 0 and exists(ud)
+}
+
+# er de første bytes lyd? (MP3, MP4, Ogg, FLAC, WAV)
+# de første n bytes som hex-tekst, fx "494433"
+fn hex_start(fil, n) {
+    if not exists(fil) { return "" }
+    let b = read_bytes(fil)
+    let cifre = "0123456789abcdef"
+    let h = ""
+    let ialt = bytes_len(b)
+    for i in range(n) {
+        if i >= ialt { break }
+        let v = rd8(b, i)
+        h = h + cifre[int(v / 16)] + cifre[v % 16]
+    }
+    free_bytes(b)
+    return h
+}
+
+fn er_lyd(fil) {
+    let h = hex_start(fil, 8)
+    if h.len < 8 { return false }
+    for magi in ["494433", "4f676753", "664c6143", "52494646", "fffb", "fff3", "fff2", "fffa", "ffe3", "ffe2"] {
+        if h.starts_with(magi) { return true }
+    }
+    return h.len >= 16 and h.contains("66747970")
+}
+
+# er det et rigtigt billede? (JPEG, PNG, WebP) — ikke en fejlside
+fn er_billede(fil) {
+    let h = hex_start(fil, 4)
+    return h.starts_with("ffd8") or h.starts_with("89504e47") or h.starts_with("52494646")
+}
+
+# sangens ID: UUID direkte, kort link (suno.com/s/…) eller /song/-link
+fn find_id(a) {
+    write("{tmp}/arg.txt", a + "\n")
+    let id = uuid_i("{tmp}/arg.txt")
+    if id != "" { return id }
+    echo "{DIM}   slår det korte link op…{R}"
+    rm -f "{tmp}/side.html"
+    try curl -sSL --max-time 20 -A $UA -o "{tmp}/side.html" -w '%{url_effective}' $a > "{tmp}/url.txt" 2> /dev/null
+    id = uuid_i("{tmp}/url.txt")
+    if id != "" { return id }
+    if exists("{tmp}/side.html") { return uuid_i("{tmp}/side.html") }
+    return ""
+}
+
+# første lyd-URL der faktisk svarer med lyd → [url, "mp3"/"mp4"] eller nil
+fn find_lyd(id) {
+    let kandidater = [
+        ["https://cdn1.suno.ai/{id}.mp3", "mp3"],
+        ["https://cdn2.suno.ai/{id}.mp3", "mp3"],
+        ["https://cdn1.suno.ai/{id}.mp4", "mp4"],
+        ["https://audiopipe.suno.ai/?item_id={id}", "mp3"],
+    ]
+    for k in kandidater {
+        let u = k[0]
+        rm -f "{tmp}/hoved"
+        # først de første 16 bytes, så bare headeren (HEAD) hvis serveren ikke kan lide udsnit
+        for forsøg in ["udsnit", "head"] {
+            write("{tmp}/svar.txt", "")
+            if forsøg == "udsnit" {
+                try curl -sSL --max-time 10 -A $UA -r 0-15 -o "{tmp}/hoved" -w "%\{http_code\} %\{content_type\}" $u > "{tmp}/svar.txt" 2> /dev/null
+            } else {
+                try curl -sSLI --max-time 10 -A $UA -o /dev/null -w "%\{http_code\} %\{content_type\}" $u > "{tmp}/svar.txt" 2> /dev/null
+            }
+            let svar = read("{tmp}/svar.txt").trim().lower()
+            let ok = svar.starts_with("200") or svar.starts_with("206")
+            let lyd_type = svar.contains("audio/") or svar.contains("video/") or svar.contains("octet-stream")
+            if ok and (lyd_type or (exists("{tmp}/hoved") and er_lyd("{tmp}/hoved"))) { return k }
+        }
+    }
+    return nil
+}
+
+# titel, kunstner, cover → map; prøver Sunos clip-API først, så sidens <title>
+fn metadata(id) {
+    let j = "{tmp}/clip.json"
+    let ok = hent("{API}/clip/{id}", j)
+    if ok {
+        try jq -e '.title' $j > /dev/null 2> /dev/null
+        ok = status == 0
+    }
+    if not ok {
+        echo "{DIM}   ☁ clip-API svarede ikke — prøver sangens side{R}"
+        let titel = ""
+        if hent("https://suno.com/song/{id}", "{tmp}/sang.html") {
+            let dele = read("{tmp}/sang.html").split("<title>")
+            if dele.len > 1 { titel = dele[1].split("<")[0].trim() }
+        }
+        write("{tmp}/titel.txt", titel)
+        jq -n --rawfile t "{tmp}/titel.txt" '{title: $t}' > $j
+    }
+    jq -r -f "{tmp}/meta.jq" $j > "{tmp}/meta.txt"
+    let l = read("{tmp}/meta.txt").lines()
+    if l.len < 6 { return {"kunstner": "", "titel": "", "cover": "", "handle": "", "fil": ""} }
+    return {"kunstner": l[0], "titel": l[1], "cover": l[2], "handle": l[3], "fil": l[4]}
+}
+
+# fjern anførselstegn, kolon og ekstra mellemrum fra en titel
+fn ryd(t) {
+    let r = t
+    for tegn in ["\"", "“", "”", ":"] { r = r.replace(tegn, " ") }
+    return r.split().join(" ").trim()
+}
+
+# filnavn-sikker tekst
+fn fil_sikker(t) {
+    let r = t
+    for tegn in ["/", "\\", "*", "?", "<", ">", "|"] { r = r.replace(tegn, "_") }
+    return r.trim()
+}
+
+# Vizi Blink er din Suno-profil: står der "KATCHA - Titel", er KATCHA kunstneren
+fn ret_kunstner(m) {
+    let titel = ryd(m["titel"])
+    let kunstner = m["kunstner"].trim()
+    if (kunstner == "" or kunstner.lower() == "vizi blink") and titel.contains(" - ") {
+        let dele = titel.split(" - ")
+        let ny = dele[0].trim()
+        let resten = []
+        for i in range(1, dele.len) { resten.push(dele[i]) }
+        let rest = resten.join(" - ").trim()
+        if ny != "" and rest != "" {
+            kunstner = ny
+            titel = rest
+        }
+    }
+    m["kunstner"] = kunstner
+    m["titel"] = titel
+    if kunstner != "" and titel != "" { m["fil"] = fil_sikker("{kunstner} - {titel}") }
+    return m
+}
+
+# ── søg på navn i din Suno-profil ──
+fn søg(navn) {
+    if not exists(hfil) {
+        fail "Månen kender ikke din Suno-profil endnu — hent én sang med et link først (eller skriv dit handle i {hfil})"
+    }
+    let handle = read(hfil).trim()
+    echo "{NAT}🔭 kikkerten leder efter \"{navn}\" hos @{handle}…{R}"
+    let ord = navn.lower().split()
+    let fund = []
+    let ider = []
+    for side in range(1, 26) {
+        if not hent("{API}/profiles/{handle}?page={side}&playlists_sort_by=created_at&clips_sort_by=created_at", "{tmp}/profil.json") { break }
+        try jq -r '.clips[]? | select(.id and .title) | "\(.id)\t\(.title)"' "{tmp}/profil.json" > "{tmp}/klip.txt" 2> /dev/null
+        let klip = read("{tmp}/klip.txt").trim()
+        if klip == "" { break }
+        for linje in klip.lines() {
+            let dele = linje.split("\t")
+            if dele.len < 2 { continue }
+            let titel = dele[1]
+            let lille = titel.lower()
+            let passer = true
+            for o in ord {
+                if not lille.contains(o) { passer = false }
+            }
+            if passer and not ider.contains(dele[0]) {
+                ider.push(dele[0])
+                fund.push(titel)
+            }
+        }
+    }
+    if fund.len == 0 { fail "ingen sang hos @{handle} der hedder noget med \"{navn}\"" }
+    if fund.len == 1 {
+        echo "{DIM}   fandt: {fund[0]}{R}"
+        return ider[0]
+    }
+    let valg = menu(fund, "{fund.len} sange passer — hvilken?")
+    if valg == nil { fail "afbrudt" }
+    for i in range(fund.len) {
+        if fund[i] == valg { return ider[i] }
+    }
+    return ider[0]
+}
+
+# ── når Suno spærrer: usesuno i browseren, moon gør resten ──
+fn download_mapper() {
+    let d = []
+    for m in ["{home}/Downloads", "/storage/emulated/0/Download"] {
+        if is_dir(m) { d.push(m) }
+    }
+    return d
+}
+
+fn mp3_liste() {
+    let alle = []
+    for d in download_mapper() { alle = alle + glob("{d}/*.mp3") }
+    return alle
+}
+
+fn størrelse(fil) {
+    return $(try stat -c %s $fil).trim()
+}
+
+# venter på en ny mp3 i Downloads (en der ikke var der før), til den er helt hentet
+fn vent_på_ny(før, sek) {
+    let t0 = now()
+    while now() - t0 < sek {
+        for f in mp3_liste() {
+            if not før.contains(f) {
+                let a = størrelse(f)
+                sleep 2
+                if a != "" and a != "0" and størrelse(f) == a { return f }
+            }
+        }
+        sleep 1
+    }
+    return ""
+}
+
+let ÅBN_JOBS = []
+
+# åbner siden som sit eget lille app-vindue (Brave/Chromium --app), ellers i browseren
+fn åbn(url) {
+    let app = "--app={url}"
+    if har("flatpak") {
+        let fl = $(try flatpak list --app --columns=application)
+        if fl.contains("com.brave.Browser") {
+            ÅBN_JOBS.push(&(flatpak run com.brave.Browser $app < /dev/null > /dev/null 2> /dev/null))
+            return true
+        }
+    }
+    for b in ["brave", "brave-browser", "chromium", "google-chrome-stable"] {
+        if har(b) {
+            ÅBN_JOBS.push(&($b $app < /dev/null > /dev/null 2> /dev/null))
+            return true
+        }
+    }
+    if har("xdg-open") {
+        ÅBN_JOBS.push(&(xdg-open $url < /dev/null > /dev/null 2> /dev/null))
+        return true
+    }
+    if har("termux-open-url") {
+        try termux-open-url $url
+        return true
+    }
+    return false
+}
+
+# lægger en hentet mp3 på plads med moons navn og tags, coveret bliver
+fn læg_på_plads(kilde, kunstner, titel, mappe) {
+    let navn = titel
+    if kunstner != "" { navn = "{kunstner} - {titel}" }
+    let ud = "{mappe}/" + fil_sikker(navn) + ".mp3"
+    let fa = ["-y", "-loglevel", "error", "-i", kilde, "-map", "0", "-c", "copy", "-id3v2_version", "3", "-metadata", "title={titel}", "-metadata", "album={titel}"]
+    if kunstner != "" { fa = fa + ["-metadata", "artist={kunstner}", "-metadata", "album_artist={kunstner}"] }
+    fa.push("{tmp}/plads.mp3")
+    rm -f "{tmp}/plads.mp3"
+    try ffmpeg $fa 2> "{tmp}/ffmpeg.txt"
+    if status != 0 or not exists("{tmp}/plads.mp3") { return "ffmpeg kunne ikke læse {kilde.name}" }
+    mv "{tmp}/plads.mp3" $ud
+    rm -f $kilde
+    return ud
+}
+
+# ── hent én sang ──
+fn hent_sang(arg, mappe, nr) {
+    let id = ""
+    if arg.contains("suno.") or arg.contains("://") or arg.len == 36 {
+        id = find_id(arg)
+    } else {
+        id = søg(arg)
+    }
+    if id == "" { return "fandt ikke noget sang-ID i '{arg}'" }
+
+    let lyd = find_lyd(id)
+    if lyd == nil {
+        let sm = ret_kunstner(metadata(id))
+        if sm["titel"] == "" { return "ingen lyd fundet for {id} — er sangen privat?" }
+        let url = "https://usesuno.com/tools/downloader/?url=https://suno.com/song/{id}"
+        let vis = sm["titel"]
+        if sm["kunstner"] != "" { vis = "{sm["kunstner"]} — {sm["titel"]}" }
+        echo "{SKYGGE}🌘  Suno spærrer{R}  {STJERNE}{vis}{R}"
+        # mobilen (moon kører i Ubuntu): Termux åbner browseren bagefter
+        if env("MOON_TERMUX", "") != "" {
+            mkdir -p /tmp/moon-job
+            append("/tmp/moon-job/job", "{url}\t{sm["kunstner"]}\t{sm["titel"]}\n")
+            return "VENTER"
+        }
+        let før = mp3_liste()
+        if not åbn(url) { return "Suno spærrer — åbn selv {url}" }
+        echo "{NAT}   🔭 usesuno er åbnet i browseren — tryk Audio → MP3{R}"
+        echo "{DIM}   månen venter på sangen i Downloads (op til 10 min) …{R}"
+        let ny = vent_på_ny(før, 600)
+        if ny == "" { return "ingen mp3 kom i Downloads — prøv igen" }
+        return læg_på_plads(ny, sm["kunstner"], sm["titel"], mappe)
+    }
+    let m = ret_kunstner(metadata(id))
+    if m["handle"] != "" and not exists(hfil) {
+        mkdir -p $conf
+        write(hfil, m["handle"] + "\n")
+    }
+
+    let navn = m["fil"]
+    if navn == "" { navn = "suno-{id}" }
+    let ud = "{mappe}/{navn}.mp3"
+    # en gammel "Vizi Blink - KATCHA - …"-udgave af samme sang ryger ud
+    if m["kunstner"] != "" and m["kunstner"].lower() != "vizi blink" {
+        let gammel = "{mappe}/" + fil_sikker("Vizi Blink - {m["kunstner"]} - {m["titel"]}") + ".mp3"
+        if exists(gammel) {
+            rm -f $gammel
+            echo "{DIM}   ✧ fjernede den gamle Vizi Blink-udgave{R}"
+        }
+    }
+    let vis = navn
+    if m["kunstner"] != "" { vis = "{m["kunstner"]} — {m["titel"]}" }
+    echo "{NAT}{FASER[nr % FASER.len]}  henter{R}  {STJERNE}{vis}{R}"
+
+    # selve lyden
+    let rå = "{tmp}/lyd.{lyd[1]}"
+    let u = lyd[0]
+    rm -f $rå
+    try curl -L --progress-bar --max-time 300 -A $UA -o $rå $u
+    if status != 0 or not exists(rå) { return "download fejlede for {vis}" }
+
+    # cover
+    let cover = ""
+    for cu in [m["cover"], "https://cdn2.suno.ai/image_large_{id}.jpeg", "https://cdn1.suno.ai/image_large_{id}.jpeg", "https://cdn2.suno.ai/image_{id}.jpeg"] {
+        if cover == "" and cu != "" and hent(cu, "{tmp}/cover.jpg") and er_billede("{tmp}/cover.jpg") {
+            cover = "{tmp}/cover.jpg"
+        }
+    }
+    if cover == "" { echo "{DIM}   (fandt intet cover){R}" }
+
+    if not har("ffmpeg") {
+        if lyd[1] == "mp4" { return "sangen findes kun som mp4 — pkg install ffmpeg" }
+        mv $rå $ud
+        echo "{DIM}   (uden cover og tags — pkg install ffmpeg){R}"
+        return ud
+    }
+
+    # ffmpeg: lyd + cover + tags i én MP3 (320k fra mp4, ellers kopieres lyden urørt)
+    let fa = ["-y", "-loglevel", "error", "-i", rå]
+    if cover != "" { fa = fa + ["-i", cover] }
+    fa = fa + ["-map", "0:a", "-map_metadata", "-1"]
+    if cover != "" {
+        fa = fa + ["-map", "1:v", "-c:v", "mjpeg", "-vf", "scale=600:600:force_original_aspect_ratio=decrease", "-pix_fmt", "yuvj420p", "-q:v", "3", "-disposition:v", "attached_pic",
+                   "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+    }
+    if lyd[1] == "mp4" {
+        fa = fa + ["-c:a", "libmp3lame", "-b:a", "320k"]
+    } else {
+        fa = fa + ["-c:a", "copy"]
+    }
+    let album = m["titel"]
+    if album == "" { album = "Suno" }
+    fa = fa + ["-id3v2_version", "3", "-metadata", "album={album}"]
+    if m["titel"] != "" { fa = fa + ["-metadata", "title={m["titel"]}"] }
+    if m["kunstner"] != "" { fa = fa + ["-metadata", "artist={m["kunstner"]}"] }
+    fa.push("{tmp}/ud.mp3")
+    try ffmpeg $fa 2> "{tmp}/ffmpeg.txt"
+    if status != 0 {
+        if lyd[1] == "mp4" { return "ffmpeg fejlede: {read("{tmp}/ffmpeg.txt").trim()}" }
+        echo "{DIM}   cover kunne ikke bages ind — gemmer sangen uden{R}"
+        mv $rå $ud
+        return ud
+    }
+    mv "{tmp}/ud.mp3" $ud
+    rm -f $rå
+    return ud
+}
+
+# ── argumenter ──
+let links = []
+let næste_er_fil = false
+for a in args {
+    if næste_er_fil {
+        if not exists(a) { fail "fandt ikke {a}" }
+        for l in read(a).lines() {
+            let t = l.trim()
+            if t != "" and not t.starts_with("#") { links.push(t) }
+        }
+        næste_er_fil = false
+    } else if a == "-f" {
+        næste_er_fil = true
+    } else if a == "--fix" {
+        # moon --fix FIL KUNSTNER TITEL   (bruges af Termux-wrapperen)
+        mkdir -p $tmp
+        let mp = musikmappe()
+        mkdir -p $mp
+        let i = 0
+        while args[i] != "--fix" { i += 1 }
+        let r = læg_på_plads(args[i + 1], args[i + 2], args[i + 3], mp)
+        if r.starts_with("/") { echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}" } else { echo "{SKYGGE}🌑  formørkelse{R}  {r}" }
+        exit 0
+    } else if a == "-h" or a == "--help" {
+        echo "{MÅNE}🌙 Moon{R} — natlig høst fra Suno til telefonen"
+        echo "   moon LINK [LINK…]    moon -f sange.txt    moon \"sangnavn\""
+        exit 0
+    } else {
+        links.push(a)
+    }
+}
+if links.len == 0 {
+    let l = input("{MÅNE}🌙 Suno-link eller sangnavn:{R} ")
+    if l == nil or l.trim() == "" {
+        echo "{DIM}🌑 en mørk nat — intet link at hente{R}"
+        exit 0
+    }
+    links.push(l.trim())
+}
+
+mkdir -p $tmp
+for p in ["curl", "jq"] {
+    if not har(p) { fail "{p} mangler — pkg install curl jq ffmpeg" }
+}
+write("{tmp}/meta.jq", META.join("\n") + "\n")
+let mappe = musikmappe()
+mkdir -p $mappe
+
+let n = links.len
+let ord = "stjerner"
+if n == 1 { ord = "stjerne" }
+echo ""
+echo "{MÅNE}        🌙  M  O  O  N  🌙{R}"
+echo "{NAT}   ✦  ·  natlig høst fra Suno  ·  ✦{R}"
+echo "{DIM}   {n} {ord} under månen{R}"
+echo ""
+let t0 = now()
+let gemt = []
+let skygge = []
+let venter = 0
+let nr = 0
+for l in links {
+    let r = hent_sang(l, mappe, nr)
+    nr += 1
+    if r == "VENTER" {
+        venter += 1
+        echo "{DIM}   ✧ usesuno åbnes, når månen er færdig her{R}"
+    } else if r.starts_with("/") {
+        echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}"
+        gemt.push(r)
+        if har("termux-media-scan") { try termux-media-scan $r > /dev/null 2> /dev/null }
+    } else {
+        skygge.push(r)
+        echo "{SKYGGE}🌑  formørkelse{R}  {r}"
+    }
+}
+
+# ── månen gøres op: 0 hentet = nymåne 🌑, alle hentet = fuldmåne 🌕 ──
+let tid = round(now() - t0, 1)
+let måne = FASER[int(gemt.len * 4 / n)]
+echo ""
+echo "{NAT}   ·  ✦  ·  ✧  ·  ✦  ·  ✧  ·  ✦  ·{R}"
+if venter > 0 {
+    echo "{MÅNE}{måne}  {gemt.len}/{n} hentet{R} — {NAT}{venter} venter på usesuno{R}"
+} else if skygge.len == 0 {
+    echo "{MÅNE}{måne}  fuldmåne!{R} alle {n} {ord} er hentet på {tid} s"
+} else {
+    echo "{MÅNE}{måne}  {gemt.len}/{n} hentet{R} på {tid} s — {SKYGGE}{skygge.len} i skyggen{R}"
+}
+echo "{DIM}   sangene ligger i {mappe} — god nattelytning 🌙{R}"
+echo ""
+
+if gemt.len == 1 and har("termux-open") and ask("Afspil den nu?", true) {
+    let sang = gemt[0]
+    try termux-open $sang
+}
