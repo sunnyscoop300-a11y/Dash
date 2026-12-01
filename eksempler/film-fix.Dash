@@ -1,0 +1,397 @@
+#!/usr/bin/env dsh
+# film-fix.Dash 🎬 — gør en film på TeraBox klar til Chromecast (sort skærm-fix + danske tekster)
+# bob-navn: Film Fix
+# bob-kategori: terminal
+# bob-farve: #ff4fa3
+# bob-om: Henter en film fra TeraBox, laver DVD-video (MPEG-2) om til H.264 med rigtige pixels, brænder danske undertekster ind og lægger den tilbage i stedet for den gamle.
+#
+#   film-fix "video/film/Wonder Woman 1984 (2020).mp4"                  bare fix billedet
+#   film-fix "video/film/Wonder Woman 1984 (2020).mp4" --tekst          + nyeste .zip/.srt i ~/Downloads
+#   film-fix "video/film/Wonder Woman 1984 (2020).mp4" --tekst FIL      + en bestemt .zip/.srt
+#   film-fix ~/Videos/film.mp4 --tekst                                  en fil på PC'en (lægges ved siden af som "… (fix).mp4")
+#
+#   --forskyd SEK   flyt underteksterne (fx 1.5 = senere, -2 = tidligere)
+#   --ingen-fart    lad være med at rette tekster lavet til Blu-ray (23,976) når filmen er PAL (25)
+#   --behold        gem de hentede filer i ~/Videos/film-fix bagefter
+#   --tjek          vis et billede med tekst inden den lægges op (og spørg om det er ok)
+#
+# Hvad den gør:
+#   1. henter filmen fra TeraBox (rclone-tb)
+#   2. ser på den med ffprobe: er den allerede H.264 med kvadratiske pixels og AAC-lyd, er der intet at fixe
+#   3. ellers: H.264 (veryfast, crf 20), deinterlace hvis nødvendigt, anamorfisk DVD → kvadratiske
+#      pixels (720x576 16:9 → 1024x576), alle lydspor som AAC stereo, kapitlerne med
+#   4. undertekster: pakker .zip ud, laver tegnsættet om til UTF-8, og er teksten lavet til
+#      Blu-ray/streaming (23,976 bps) mens filmen er en PAL-DVD (25), trykkes tiderne sammen
+#   5. lægger den nye op under et midlertidigt navn, sletter den gamle og omdøber
+#      (så TeraBox ikke laver en "_2026…"-dublet, og intet går tabt hvis noget fejler)
+# Kræver: ffmpeg ffprobe rclone-tb (eller rclone med et terabox-remote) unzip
+
+let home = env("HOME", "")
+let ARB = "{home}/Videos/film-fix"
+let CACHE = "{home}/.cache/film-fix"
+
+let PINK = "\e[1;38;5;205m"
+let LILLA = "\e[38;5;141m"
+let GUL = "\e[1;38;5;220m"
+let GRØN = "\e[1;32m"
+let RØD = "\e[1;31m"
+let DIM = "\e[2m"
+let R = "\e[0m"
+
+fn trin(s) { echo "{PINK}🎬 {s}{R}" }
+fn info(s) { echo "{DIM}   {s}{R}" }
+fn stop(s) {
+    echo "{RØD}💀 {s}{R}"
+    exit 1
+}
+
+fn har(p) { return which(p) != nil }
+
+fn sky_rclone() {
+    for rc in ["rclone-tb", "rclone"] {
+        if har(rc) {
+            let r = $(try $rc listremotes)
+            if r.contains("terabox:") { return rc }
+        }
+    }
+    return ""
+}
+
+# "nøgle=værdi"-linjer fra ffprobe → map
+fn probe(fil, vælg, felter) {
+    let ud = $(try ffprobe -v error -select_streams $vælg -show_entries $felter -of default=nw=1 $fil)
+    let m = {}
+    for l in ud.lines() {
+        let t = l.trim()
+        if t.contains("=") {
+            let d = t.split("=")
+            if not m.has(d[0]) { m[d[0]] = d[1] }
+        }
+    }
+    return m
+}
+
+fn brøk(s) {
+    if s == nil or s == "" or s == "N/A" { return 0.0 }
+    if s.contains("/") {
+        let d = s.split("/")
+        if float(d[1]) == 0.0 { return 0.0 }
+        return float(d[0]) / float(d[1])
+    }
+    if s.contains(":") {
+        let d = s.split(":")
+        if float(d[1]) == 0.0 { return 0.0 }
+        return float(d[0]) / float(d[1])
+    }
+    return float(s)
+}
+
+# "01:02:03,456" → sekunder
+fn srt_tid(t) {
+    let d = t.trim().replace(",", ".").split(":")
+    if d.len < 3 { return 0.0 }
+    return float(d[0]) * 3600.0 + float(d[1]) * 60.0 + float(d[2])
+}
+
+fn klok(sek) {
+    let s = int(sek)
+    let m = int(s / 60)
+    let ss = s - m * 60
+    let t = int(m / 60)
+    let mm = m - t * 60
+    let a = "{mm}"
+    if mm < 10 { a = "0{mm}" }
+    let b = "{ss}"
+    if ss < 10 { b = "0{ss}" }
+    return "{t}:{a}:{b}"
+}
+
+# nyeste undertekst i ~/Downloads (zip eller srt)
+fn nyeste_tekst() {
+    let bedst = ""
+    let ud = $(try ls -t "{home}/Downloads")
+    for l in ud.lines() {
+        let n = l.trim()
+        let lav = n.lower()
+        if bedst == "" and (lav.ends_with(".zip") or lav.ends_with(".srt")) { bedst = "{home}/Downloads/{n}" }
+    }
+    return bedst
+}
+
+# .zip/.srt → UTF-8 srt i cachen; giver stien (uden mærkelige tegn, så ffmpeg-filtret er glad)
+fn klar_tekst(kilde) {
+    rm -rf "{CACHE}/zip"
+    mkdir -p "{CACHE}/zip"
+    let srt = kilde
+    if kilde.lower().ends_with(".zip") {
+        unzip -o -q $kilde -d "{CACHE}/zip"
+        let fundet = []
+        for l in $(try find "{CACHE}/zip" -type f -iname "*.srt").lines() {
+            if l.trim() != "" { fundet.push(l.trim()) }
+        }
+        if fundet.len == 0 { stop("der var ingen .srt i {kilde.name}") }
+        # flere filer → foretræk en dansk
+        srt = fundet[0]
+        for f in fundet {
+            let n = f.name.lower()
+            if n.contains("dan") or n.contains(".da.") { srt = f }
+        }
+        if fundet.len > 1 { info("{fundet.len} tekstfiler i zip'en — bruger {srt.name}") }
+    }
+    let ud = "{CACHE}/tekst-rå.srt"
+    let kind = $(try file -b $srt)
+    if kind.contains("UTF-8") or kind.contains("ASCII") {
+        cp $srt $ud
+    } else if kind.contains("UTF-16") {
+        iconv -f UTF-16 -t UTF-8 $srt > $ud
+        info("tegnsæt: UTF-16 → UTF-8")
+    } else {
+        iconv -f CP1252 -t UTF-8 $srt > $ud
+        info("tegnsæt: Windows-1252 → UTF-8 (æøå)")
+    }
+    return ud
+}
+
+# sidste tekst-tid (sluttiden på den næstsidste linje — den sidste er tit "Tekster af …")
+fn tekst_slut(srt) {
+    let tider = []
+    for l in read(srt).lines() {
+        if l.contains("-->") { tider.push(srt_tid(l.split("-->")[1])) }
+    }
+    if tider.len == 0 { return [0.0, 0.0, 0] }
+    let næst = tider.last
+    if tider.len > 1 { næst = tider[tider.len - 2] }
+    return [næst, tider.last, tider.len]
+}
+
+# ───────────────────────── argumenter ─────────────────────────
+let kilde = ""
+let tekst = nil
+let forskyd = 0.0
+let ret_fart = true
+let behold = false
+let tjek = false
+let i = 0
+while i < args.len {
+    let a = args[i]
+    if a == "--tekst" {
+        tekst = ""
+        if i + 1 < args.len and not args[i + 1].starts_with("--") {
+            tekst = args[i + 1]
+            i += 1
+        }
+    } else if a == "--forskyd" {
+        forskyd = float(args[i + 1])
+        i += 1
+    } else if a == "--ingen-fart" { ret_fart = false }
+    else if a == "--behold" { behold = true }
+    else if a == "--tjek" { tjek = true }
+    else if a == "-h" or a == "--help" {
+        echo "{PINK}🎬 film-fix{R} — gør en film på TeraBox klar til Chromecast"
+        echo "   film-fix \"video/film/Film (2020).mp4\" [--tekst [FIL]] [--forskyd SEK] [--tjek] [--behold]"
+        exit 0
+    } else if kilde == "" { kilde = a }
+    else { stop("forstår ikke '{a}' (sæt anførselstegn om filnavne med mellemrum)") }
+    i += 1
+}
+if kilde == "" {
+    let s = input("{PINK}🎬 film på TeraBox (fx video/film/Navn.mp4):{R} ")
+    if s == nil or s.trim() == "" { exit 0 }
+    kilde = s.trim()
+}
+for p in ["ffmpeg", "ffprobe"] {
+    if not har(p) { stop("{p} mangler — sudo pacman -S --needed ffmpeg") }
+}
+
+# ───────────────────────── 1. hent ─────────────────────────
+let lokal = exists(kilde)
+let rc = ""
+let sky_sti = ""
+let fil = kilde
+let mappe = "{ARB}/arbejde"
+mkdir -p $mappe $CACHE
+if lokal {
+    trin("film på PC'en: {kilde.name}")
+} else {
+    rc = sky_rclone()
+    if rc == "" { stop("fandt ikke rclone-tb med et terabox-remote") }
+    let dele = []
+    for d in kilde.replace("terabox:", "").split("/") { if d != "" { dele.push(d) } }
+    sky_sti = dele.join("/")
+    let navn = sky_sti.name
+    fil = "{mappe}/{navn}"
+    let størrelse = $(try $rc lsf "terabox:{sky_sti}" --format s)
+    if størrelse.trim() == "" {
+        stop("fandt ikke terabox:{sky_sti} — find stien med: {rc} lsf -R terabox: --include '*{navn.stem}*'")
+    }
+    # ligger der en gammel kopi (fx fra --behold), bruges den kun hvis den er præcis som den i skyen
+    if exists(fil) and $(stat -c %s $fil).trim() == størrelse.trim() {
+        trin("har den allerede hentet: {navn}")
+    } else {
+        trin("henter {navn} fra TeraBox …")
+        $rc copyto "terabox:{sky_sti}" $fil -P
+    }
+}
+
+# ───────────────────────── 2. se på den ─────────────────────────
+let v = probe(fil, "v:0", "stream=codec_name,width,height,sample_aspect_ratio,field_order,pix_fmt,r_frame_rate:format=duration")
+let lyd = $(try ffprobe -v error -select_streams a -show_entries stream=codec_name,channels -of csv=p=0 $fil)
+let varighed = brøk(v.get("duration"))
+let w = int(v.get("width"))
+let h = int(v.get("height"))
+let fps = brøk(v.get("r_frame_rate"))
+let sar = brøk(v.get("sample_aspect_ratio"))
+let codec = v.get("codec_name")
+let felt = v.get("field_order")
+let sar_txt = v.get("sample_aspect_ratio")
+info("video: {codec} {w}x{h}, {round(fps * 1000.0) / 1000.0} bps, pixels {sar_txt}, {felt}, {klok(varighed)}")
+let lydspor = []
+for l in lyd.lines() { if l.trim() != "" { lydspor.push(l.trim()) } }
+let lyd_txt = lydspor.join(" · ").replace(",", " ")
+info("lyd: {lyd_txt}")
+
+let video_ok = codec == "h264" and v.get("pix_fmt") == "yuv420p" and (sar == 0.0 or abs(sar - 1.0) < 0.01)
+let lyd_ok = true
+for l in lydspor {
+    let c = l.split(",")[0]
+    if c != "aac" and c != "mp3" { lyd_ok = false }
+}
+if video_ok and lyd_ok and tekst == nil {
+    echo "{GRØN}💚 den er allerede klar til Chromecast — intet at fixe{R}"
+    if not lokal and not behold { rm -f $fil }
+    exit 0
+}
+
+# ───────────────────────── 3. undertekster ─────────────────────────
+let vf = []
+let tekstfil = ""
+if tekst != nil {
+    if tekst == "" { tekst = nyeste_tekst() }
+    if tekst == "" or not exists(tekst) { stop("fandt ingen undertekst (.zip/.srt) — hent den til ~/Downloads eller giv stien efter --tekst") }
+    trin("undertekster: {tekst.name}")
+    let rå = klar_tekst(tekst)
+    let s = tekst_slut(rå)
+    info("{s[2]} tekster, sidste replik slutter {klok(s[0])} — filmen er {klok(varighed)}")
+    let faktor = 1.0
+    # Blu-ray/web-tekst (23,976) på en PAL-film (25): de løber 4 % for langt
+    if ret_fart and abs(fps - 25.0) < 0.1 and s[0] > varighed + 5.0 and s[0] * 0.95904096 <= varighed + 5.0 {
+        faktor = 0.95904096
+        info("teksten er lavet til 23,976 bps, filmen er PAL 25 → tiderne trykkes 4 % sammen")
+    } else if s[0] > varighed + 5.0 {
+        echo "{GUL}⚠ underteksterne fortsætter efter filmen slutter — måske til en anden udgave{R}"
+    }
+    tekstfil = "{CACHE}/tekst.srt"
+    let ta = ["-y", "-v", "error"]
+    if faktor != 1.0 { ta = ta + ["-itsscale", "{faktor}"] }
+    if forskyd != 0.0 {
+        ta = ta + ["-itsoffset", "{forskyd}"]
+        info("flytter teksterne {forskyd} sek")
+    }
+    ta = ta + ["-i", rå, "-c:s", "srt", tekstfil]
+    ffmpeg $ta
+    if faktor != 1.0 {
+        let s2 = tekst_slut(tekstfil)
+        info("sidste replik nu ved {klok(s2[0])}")
+    }
+}
+
+# ───────────────────────── 4. lav den om ─────────────────────────
+let ud_navn = "{fil.stem}.mp4"
+let ud = "{ARB}/fix/{ud_navn}"
+if lokal { ud = "{fil.dir}/{fil.stem} (fix).mp4" }
+mkdir -p "{ARB}/fix"
+
+let fa = ["-y", "-v", "error", "-stats", "-i", fil, "-map", "0:v:0", "-map", "0:a?", "-dn", "-sn"]
+let video_om = not video_ok or tekstfil != ""
+if video_om {
+    # deinterlace kun de billeder der faktisk er interlaced
+    vf.push("bwdif=mode=send_frame:deint=interlaced")
+    let nw = w
+    let nh = h
+    if sar > 0.0 and abs(sar - 1.0) >= 0.01 {
+        nw = int(round(float(w) * sar / 2.0)) * 2
+        info("anamorfisk billede {w}x{h} → kvadratiske pixels {nw}x{nh}")
+    }
+    if nh > 1080 {
+        nw = int(round(float(nw) * 1080.0 / float(nh) / 2.0)) * 2
+        nh = 1080
+    }
+    if nw != w or nh != h { vf.push("scale={nw}:{nh}") }
+    vf.push("setsar=1")
+    if tekstfil != "" { vf.push("subtitles={tekstfil}:force_style='FontSize=20,Outline=2,MarginV=24'") }
+    fa = fa + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-vf", vf.join(","), "-pix_fmt", "yuv420p"]
+} else {
+    fa = fa + ["-c:v", "copy"]
+}
+if lyd_ok and lydspor.len > 0 { fa = fa + ["-c:a", "copy"] }
+else { fa = fa + ["-c:a", "aac", "-ac", "2", "-b:a", "192k"] }
+fa = fa + ["-movflags", "+faststart", ud]
+
+trin("laver den om (det tager et par minutter) …")
+let t0 = now()
+ffmpeg $fa
+echo ""
+
+# tjek resultatet
+let nv = probe(ud, "v:0", "stream=codec_name,width,height,sample_aspect_ratio:format=duration")
+let ny_var = brøk(nv.get("duration"))
+if nv.get("codec_name") != "h264" or abs(ny_var - varighed) > 3.0 {
+    let nc = nv.get("codec_name")
+    stop("den nye fil ser forkert ud ({nc}, {klok(ny_var)}) — den gamle er ikke rørt")
+}
+let mb = $(du -h $ud).split()[0]
+let nc = nv.get("codec_name")
+let nb = nv.get("width")
+let nhh = nv.get("height")
+let sek = int(now() - t0)
+echo "{GRØN}💚 færdig på {sek} sek: {nc} {nb}x{nhh}, {klok(ny_var)}, {mb}{R}"
+
+if tjek {
+    let midt = "{int(varighed / 3.0)}"
+    if tekstfil != "" {
+        # find en tekst omkring en tredjedel inde, så billedet viser en replik
+        for l in read(tekstfil).lines() {
+            if l.contains("-->") {
+                let st = srt_tid(l.split("-->")[0])
+                if st > varighed / 3.0 and midt == "{int(varighed / 3.0)}" { midt = "{st + 0.6}" }
+            }
+        }
+    }
+    ffmpeg -v error -y -ss $midt -i $ud -frames:v 1 "{CACHE}/tjek.png"
+    try xdg-open "{CACHE}/tjek.png"
+    let svar = input("{PINK}🎬 ser det rigtigt ud? (j/n):{R} ")
+    if svar == nil or not svar.trim().lower().starts_with("j") {
+        echo "{GUL}stoppet — den gamle er ikke rørt. Ny fil: {ud}{R}"
+        info("flyt teksterne med fx  --forskyd 1.5  eller  --forskyd -2")
+        exit 0
+    }
+}
+
+# ───────────────────────── 5. tilbage på TeraBox ─────────────────────────
+if lokal {
+    echo "{GRØN}🎬 ligger her: {ud}{R}"
+    exit 0
+}
+let sky_mappe = ""
+if sky_sti.contains("/") { sky_mappe = sky_sti.dir + "/" }
+let mål = "terabox:{sky_mappe}{ud_navn}"
+let midl = "terabox:{sky_mappe}{fil.stem}.film-fix-ny.mp4"
+trin("lægger den op på TeraBox …")
+$rc copyto $ud $midl -P
+let tjek_op = $(try $rc lsf $midl --format s)
+if tjek_op.trim() == "" { stop("uploaden kom ikke frem — den gamle er ikke rørt. Ny fil: {ud}") }
+$rc deletefile "terabox:{sky_sti}"
+try $rc moveto $midl $mål
+if status != 0 {
+    echo "{GUL}⚠ kunne ikke omdøbe — den nye hedder {midl}{R}"
+    exit 1
+}
+echo "{GRØN}☁️  udskiftet på TeraBox: {sky_mappe}{ud_navn}{R}"
+
+if behold {
+    info("filerne ligger stadig i {ARB}")
+} else {
+    rm -f $fil $ud
+    info("ryddet op på PC'en")
+}
+echo "{PINK}🎬 klar til Chromecast!{R}"
