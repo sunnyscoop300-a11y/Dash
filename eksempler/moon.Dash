@@ -188,6 +188,22 @@ fn fil_sikker(t) {
     return r.trim()
 }
 
+# kunstnernavne ud fra mapperne på TeraBox ("KATCHA MIX", "KATCHA - album", "HirDi" …):
+# den længste, som titlen starter med ("KATCHA DJ MAMA …" slår "KATCHA …")
+fn kendt_kunstner(titel) {
+    let rc = sky_rclone()
+    if rc == "" { return "" }
+    let t = titel.upper() + " "
+    let bedst = ""
+    for m in sky_liste(rc) {
+        let navn = m["navn"].split(" - ")[0].trim()
+        if navn.upper().ends_with(" MIX") { navn = navn.replace(" MIX", "").replace(" mix", "").trim() }
+        if navn.starts_with("From") or navn.len < 2 { continue }
+        if t.starts_with(navn.upper() + " ") and navn.len > bedst.len and t.len > navn.len + 2 { bedst = navn }
+    }
+    return bedst
+}
+
 # Vizi Blink er din Suno-profil: står der "KATCHA - Titel", er KATCHA kunstneren
 fn ret_kunstner(m) {
     let titel = ryd(m["titel"])
@@ -201,6 +217,21 @@ fn ret_kunstner(m) {
         if ny != "" and rest != "" {
             kunstner = ny
             titel = rest
+        }
+    }
+    # "KATCHA ICH WILL EIN HAPPY MEAL!!" uden bindestreg: kunstneren er en af dine mapper på TeraBox
+    if kunstner == "" or kunstner.lower() == "vizi blink" {
+        let k = kendt_kunstner(titel)
+        if k != "" {
+            let ord = titel.split()
+            let n = k.split().len
+            while n < ord.len and ["-", "–", "—", ":"].contains(ord[n]) { n += 1 }
+            let resten = []
+            for i in range(n, ord.len) { resten.push(ord[i]) }
+            if resten.len > 0 {
+                kunstner = k
+                titel = resten.join(" ")
+            }
         }
     }
     m["kunstner"] = kunstner
@@ -285,6 +316,142 @@ fn vent_på_ny(før, sek) {
         sleep 1
     }
     return ""
+}
+
+# ── op på TeraBox, så Mini Player har sangen med det samme ──
+# Moon finder selv kunstnerens mappe på TeraBox:
+#   "KATCHA MIX" (kunstner + MIX) → kunstnerens nyeste album "KATCHA - album …" → "KATCHA"
+#   Nyt album? Lav mappen "LAVRA - NYT ALBUM" på TeraBox, så kommer de næste sange dér.
+#   Findes ingen, laver Moon "<KUNSTNER> MIX" til den nye kunstner.
+# ~/.config/moon/terabox kan bestemme selv:  LAVRA = LAVRA COVERS   (en linje pr. kunstner)
+# "* = Suno" er mappen til sange uden kunstner. "sluk" på en linje slår uploaden fra.
+fn sky_rclone() {
+    for rc in ["rclone-tb", "rclone"] {
+        if har(rc) {
+            let r = $(try $rc listremotes)
+            if r.contains("terabox:") { return rc }
+        }
+    }
+    return ""
+}
+
+let SKY_MAPPER = nil
+
+# mapperne øverst på TeraBox (hentes én gang pr. kørsel)
+fn sky_liste(rc) {
+    if SKY_MAPPER == nil {
+        SKY_MAPPER = []
+        # "tid|navn/" så Moon kan se hvilket album der er nyest
+        let ud = $(try $rc lsf terabox: --dirs-only --format tp --separator "|")
+        for l in ud.lines() {
+            let d = l.trim().split("|")
+            if d.len < 2 { continue }
+            let t = d[1]
+            if t.ends_with("/") { t = t.replace("/", "") }
+            if t != "" { SKY_MAPPER.push({"navn": t, "tid": d[0]}) }
+        }
+    }
+    return SKY_MAPPER
+}
+
+# bedste mappe til kunstneren: "K MIX" slår det nyeste "K - album", som slår "K"
+fn find_sky_mappe(rc, kunstner) {
+    let k = kunstner.upper()
+    let bedst = ""
+    let point = 0
+    let bedst_tid = ""
+    for m in sky_liste(rc) {
+        let u = m["navn"].upper()
+        let p = 0
+        if u == k + " MIX" { p = 3 }
+        else if u.starts_with(k + " - ") { p = 2 }
+        else if u == k { p = 1 }
+        if p > point or (p == point and p == 2 and m["tid"] > bedst_tid) {
+            point = p
+            bedst = m["navn"]
+            bedst_tid = m["tid"]
+        }
+    }
+    if bedst == "" { bedst = k + " MIX" }
+    return bedst
+}
+
+fn sky_mappe(rc, kunstner) {
+    let regler = {"*": "Suno"}
+    let cf = "{home}/.config/moon/terabox"
+    if exists(cf) {
+        for l in read(cf).lines() {
+            let t = l.trim()
+            if t.lower() == "sluk" { return "" }
+            if t.contains("=") and not t.starts_with("#") {
+                let d = t.split("=")
+                regler[d[0].trim().upper()] = d[1].trim()
+            }
+        }
+    }
+    let k = kunstner.upper()
+    if regler.has(k) { return regler[k] }
+    if k == "" { return regler["*"] }
+    return find_sky_mappe(rc, kunstner)
+}
+
+fn kun_cifre(t) {
+    if t == "" { return false }
+    for c in t {
+        if not "0123456789".contains(c) { return false }
+    }
+    return true
+}
+
+fn til_sky(fil) {
+    if env("MOON_SKY", "") == "nej" { return nil }
+    let rc = sky_rclone()
+    if rc == "" { return nil }
+    let kunstner = ""
+    let titel = fil.name.replace(".mp3", "")
+    if titel.contains(" - ") {
+        let d = titel.split(" - ")
+        kunstner = d[0].trim()
+        let resten = []
+        for i in range(1, d.len) { resten.push(d[i]) }
+        titel = resten.join(" - ").trim()
+    }
+    let mappe = sky_mappe(rc, kunstner)
+    if mappe == "" { return nil }
+
+    # albummer med numre ("05.TITEL.mp3"): samme format og næste nummer, og ingen dubletter
+    let navn = fil.name
+    let højeste = 0
+    let nummereret = false
+    let ud = $(try $rc lsf "terabox:{mappe}/" --files-only 2> /dev/null)
+    for l in ud.lines() {
+        let f = l.trim()
+        if f == "" { continue }
+        let stamme = f.replace(".mp3", "")
+        let f_titel = stamme
+        let nr = stamme.split(".")[0]
+        if kun_cifre(nr) and stamme.contains(".") {
+            nummereret = true
+            if int(nr) > højeste { højeste = int(nr) }
+            f_titel = stamme.replace(nr + ".", "").trim()
+        } else if stamme.contains(" - ") {
+            f_titel = stamme.replace(stamme.split(" - ")[0] + " - ", "").trim()
+        }
+        if f == navn or f_titel.upper() == titel.upper() {
+            echo "{NAT}   ☁  ligger allerede på TeraBox{R}  {DIM}{mappe}/{f}{R}"
+            return nil
+        }
+    }
+    if nummereret {
+        let n = højeste + 1
+        let nn = "{n}"
+        if n < 10 { nn = "0{n}" }
+        navn = "{nn}.{fil_sikker(titel)}.mp3"
+    }
+    let mål = "terabox:{mappe}/{navn}"
+    try $rc copyto $fil $mål > /dev/null 2> "{tmp}/sky.txt"
+    if status == 0 { echo "{NAT}   ☁  op på TeraBox{R}  {DIM}{mappe}/{navn}{R}" }
+    else { echo "{SKYGGE}   ☁  TeraBox-upload fejlede{R} {DIM}(sangen ligger stadig lokalt){R}" }
 }
 
 let ÅBN_JOBS = []
@@ -460,7 +627,10 @@ for a in args {
         let i = 0
         while args[i] != "--fix" { i += 1 }
         let r = læg_på_plads(args[i + 1], args[i + 2], args[i + 3], mp)
-        if r.starts_with("/") { echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}" } else { echo "{SKYGGE}🌑  formørkelse{R}  {r}" }
+        if r.starts_with("/") {
+            echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}"
+            til_sky(r)
+        } else { echo "{SKYGGE}🌑  formørkelse{R}  {r}" }
         exit 0
     } else if a == "-h" or a == "--help" {
         echo "{MÅNE}🌙 Moon{R} — natlig høst fra Suno til telefonen"
@@ -508,6 +678,7 @@ for l in links {
         echo "{DIM}   ✧ usesuno åbnes, når månen er færdig her{R}"
     } else if r.starts_with("/") {
         echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}"
+        til_sky(r)
         gemt.push(r)
         if har("termux-media-scan") { try termux-media-scan $r > /dev/null 2> /dev/null }
     } else {
