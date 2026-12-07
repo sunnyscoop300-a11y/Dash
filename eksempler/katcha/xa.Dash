@@ -1,0 +1,121 @@
+# katcha/xa.Dash — XA-ADPCM: komprimeret musik og tale fra CD'en
+# Del af KATCHA (eksempler/katcha.Dash).
+#
+# En XA-lydsektor (Mode 2, Form 2) har 18 lydgrupper à 128 bytes: 16 bytes
+# hoved (skift og filter pr. enhed) og 112 bytes data. 4-bit giver 8 enheder
+# à 28 samples pr. gruppe, 8-bit giver 4. Stereo: lige enheder venstre,
+# ulige højre. Bagefter omregnes 37800/18900 Hz til 44100 Hz og lægges i
+# CD-indgangen til lydchippen (CDRING), ligesom CD-lyd.
+
+let XA_POS = [0, 60, 115, 98]
+let XA_NEG = [0, 0, -52, -55]
+let XAOUT = bytes(4032 * 2 * 2)   # afkodede samples: venstre/højre som s16-par
+let xa_n = 0                      # antal frames i XAOUT
+let xa_l1 = 0                     # filter-historik pr. kanal
+let xa_l2 = 0
+let xa_r1 = 0
+let xa_r2 = 0
+let xa_phase = 0                  # omregneren 37800/18900 → 44100
+let xa_pl = 0
+let xa_pr = 0
+let xa_cl = 0
+let xa_cr = 0
+let xa_sektorer = 0               # --log: XA-sektorer afspillet
+
+# Én enhed (28 samples) fra gruppen på adressen g → XAOUT (kanal 0/1, stride 1/2)
+fn xa_unit(g, blk, bit8, kanal, stereo, start) {
+    let hd = rd8(CD_RAW, g + 4 + blk)
+    let shift = hd & 15
+    if shift > 12 { shift = 9 }
+    let f = (hd >> 4) & 3
+    let f0 = XA_POS[f]
+    let f1 = XA_NEG[f]
+    let o1 = xa_l1
+    let o2 = xa_l2
+    if kanal == 1 {
+        o1 = xa_r1
+        o2 = xa_r2
+    }
+    let j = 0
+    while j < 28 {
+        let x = 0
+        if bit8 {
+            x = s16(rd8(CD_RAW, g + 16 + blk + j * 4) << 8) >> shift
+        } else {
+            let b = rd8(CD_RAW, g + 16 + (blk >> 1) + j * 4)
+            x = s16(((b >> ((blk & 1) * 4)) & 15) << 12) >> shift
+        }
+        x = x + ((o1 * f0 + o2 * f1 + 32) >> 6)
+        x = imax(-32768, imin(32767, x))
+        o2 = o1
+        o1 = x
+        let fr = start + j
+        if stereo {
+            wr16(XAOUT, fr * 4 + kanal * 2, x)
+        } else {
+            wr16(XAOUT, fr * 4, x)
+            wr16(XAOUT, fr * 4 + 2, x)
+        }
+        j += 1
+    }
+    if kanal == 1 {
+        xa_r1 = o1
+        xa_r2 = o2
+    } else {
+        xa_l1 = o1
+        xa_l2 = o2
+    }
+}
+
+# Hele sektoren i CD_RAW → XAOUT (xa_n frames)
+fn xa_decode() {
+    let coding = rd8(CD_RAW, 19)
+    let stereo = (coding & 3) == 1
+    let bit8 = ((coding >> 4) & 3) == 1
+    let enheder = 8
+    if bit8 { enheder = 4 }
+    let fr = 0
+    let gr = 0
+    while gr < 18 {
+        let g = 24 + gr * 128
+        let blk = 0
+        while blk < enheder {
+            if stereo {
+                xa_unit(g, blk, bit8, blk & 1, true, fr + (blk >> 1) * 28)
+            } else {
+                xa_unit(g, blk, bit8, 0, false, fr + blk * 28)
+            }
+            blk += 1
+        }
+        if stereo { fr += enheder // 2 * 28 } else { fr += enheder * 28 }
+        gr += 1
+    }
+    xa_n = fr
+    xa_resample((coding & 4) == 0)
+    xa_sektorer += 1
+}
+
+# XAOUT (37800 eller 18900 Hz) → CDRING (44100 Hz), lineært mellem samples
+fn xa_resample(hurtig) {
+    let rate = 18900
+    if hurtig { rate = 37800 }
+    let i = 0
+    while i < xa_n {
+        xa_pl = xa_cl
+        xa_pr = xa_cr
+        xa_cl = s16(rd16(XAOUT, i * 4))
+        xa_cr = s16(rd16(XAOUT, i * 4 + 2))
+        while xa_phase < 44100 {
+            if cdr_w - cdr_r >= 16384 { return }      # ringen er fuld: drop
+            let l = xa_pl + ((xa_cl - xa_pl) * xa_phase) // 44100
+            let r = xa_pr + ((xa_cr - xa_pr) * xa_phase) // 44100
+            let o = (cdr_w & 16383) * 4
+            wr16(CDRING, o, l)
+            wr16(CDRING, o + 2, r)
+            cdr_w += 1
+            xa_phase += rate
+        }
+        xa_phase -= 44100
+        i += 1
+    }
+}

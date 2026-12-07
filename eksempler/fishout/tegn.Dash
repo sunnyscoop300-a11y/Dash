@@ -46,10 +46,36 @@ fn ø(x, b, h) {
     }
 }
 
-# mørk = DARK TIME (efter en DarkFish): nattehimmel, måne og lilla hav
-fn baggrund(t, mørk) {
+# tema: "dag", "mørk" = DARK TIME (lilla nat efter en DarkFish) eller
+# "måne" = MOON TIME (efter en Månefisk): stjernehimmel, fuldmåne og månelys på vandet
+fn baggrund(t, tema) {
+    let mørk = tema == "mørk"
+    let måne = tema == "måne"
     # himmel
-    if mørk {
+    if måne {
+        rect(0, HUD, W, VAND - HUD, "#0a1638")
+        rect(0, HUD, W, 30, "#060e28")
+        # stjerner der blinker
+        let k = 0
+        while k < 34 {
+            let sx = (k * 97 + 31) % W
+            let sy = HUD + 6 + (k * 53) % (VAND - HUD - 30)
+            let lys = (int(t * 3) + k) % 7
+            if lys != 0 {
+                let c = "#ffffff"
+                if lys < 3 { c = "#9fb4e8" }
+                rect(sx, sy, 3, 3, c)
+            }
+            k += 1
+        }
+        # fuldmåne med glorie
+        circle(700, 112, 52, "#fff6c814")
+        circle(700, 112, 40, "#fff6c830")
+        circle(700, 112, 30, "#fff3c4")
+        circle(690, 104, 6, "#e8dca8")
+        circle(712, 120, 4, "#e8dca8")
+        circle(705, 98, 3, "#e8dca8")
+    } else if mørk {
         rect(0, HUD, W, VAND - HUD, "#1c0b33")
         rect(0, HUD, W, 30, "#140726")
         circle(820, 110, 26, "#f0e6ff")
@@ -71,6 +97,7 @@ fn baggrund(t, mørk) {
     let trin = 0
     let farver = ["#1f8ee0", "#1a7fd4", "#1871c4", "#1664b4", "#1458a4", "#124c94", "#104286"]
     if mørk { farver = ["#4a1f8a", "#41197c", "#38146e", "#301060", "#280c52", "#200944", "#190638"] }
+    if måne { farver = ["#1d3f86", "#1a387a", "#16316c", "#132a5e", "#102350", "#0d1d44", "#0a1636"] }
     while y < BUND {
         rect(0, y, W, 60, farver[min(trin, farver.len - 1)])
         y += 60
@@ -80,6 +107,24 @@ fn baggrund(t, mørk) {
     for sx in [140, 420, 700] {
         let dx = int(sin(t * 0.7 + sx) * 12)
         polygon([[sx + dx, VAND], [sx + 60 + dx, VAND], [sx + 140 + dx, BUND - 120], [sx + 90 + dx, BUND - 120]], "#ffffff10")
+    }
+    # månelyset: en glitrende sti på vandet under månen
+    if måne {
+        let ly = VAND + 4
+        let r = 0
+        while ly < VAND + 240 {
+            let bred = 20 + r * 9
+            let dx = int(sin(t * 2 + r) * 6)
+            let i = 0
+            while i < 3 {
+                if (int(t * 6) + r + i) % 3 != 0 {
+                    rect(700 - bred / 2 + dx + i * bred / 3, ly, bred / 4, 4, "#fff3c450")
+                }
+                i += 1
+            }
+            ly += 12
+            r += 1
+        }
     }
     # bølger på overfladen
     let bx = 0

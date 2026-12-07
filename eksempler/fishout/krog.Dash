@@ -3,9 +3,106 @@
 
 let BÅD_B = 150
 
+# Bossuns egne pixel-fiskere (fishout/fisker/<navn>-N.png). Hver har billeder til:
+#   klar · kast (en række) · hiver · bid (fisken tager krogen) · jubel
+# spids = hvor stangens spids er på hvert billede (der hænger linen fra)
+let FISKERE = {
+    "luna": {"navn": "LUNA FINN", "n": 5, "w": 114, "h": 111, "dx": 46, "dy": -97,
+             "spids": [[99, 49], [98, 52], [100, 32], [97, 41], [105, 27]],
+             "klar": 0, "kast": [1, 2, 3, 4], "hiver": 2, "bid": 2, "jubel": 3},
+    "nina": {"navn": "NINA JASMINA", "n": 6, "w": 116, "h": 174, "dx": 59, "dy": -120,
+             "spids": [[87, 77], [90, 56], [100, 66], [88, 67], [79, 44], [94, 75]],
+             "klar": 0, "kast": [1, 2], "hiver": 3, "bid": 5, "jubel": 4, "hænger": [81, 70]},
+}
+let FISKER_RÆKKE = ["luna", "nina", "gubben"]
+let fisker_bil = {}
+let fisker = "luna"            # luna, nina eller gubben (den gamle fisker)
+let fisker_tilstand = "klar"   # klar · kast · hiver · bid · jubel (sættes af spillet)
+let kast_brøk = 0.0            # hvor langt i kastet (0..1)
+let spids = [0, 0]             # hvor linen hænger fra (sættes af tegn_båd)
+let jubel_fisk = ""            # den fisk, der lige er fanget (hænger på stangen, mens fiskeren jubler)
+
+# den fangede fisk dingler på linen fra punktet (hx, hy)
+fn tegn_fangst_på_stang(hx, hy, t) {
+    if jubel_fisk == "" or jubel_fisk == "støvle" { return nil }
+    let s = 2
+    if skala(jubel_fisk) == 2 { s = 1 }
+    let f = form(jubel_fisk)
+    let w = f[0].len * s
+    let sving = int(sin(t * 8) * 3)
+    sprite(f, hx - w / 2 + sving, hy, s, FARVER[jubel_fisk], false)
+}
+
+fn find_fiskere() {
+    let hjem = env("HOME", "")
+    let mapper = ["fishout/fisker", "eksempler/fishout/fisker", "{hjem}/Dash/eksempler/fishout/fisker", "{hjem}/dash/eksempler/fishout/fisker"]
+    if script.contains("/") {
+        let d = script.split("/")
+        let st = []
+        for k in range(d.len - 1) { st.push(d[k]) }
+        mapper = [st.join("/") + "/fishout/fisker"] + mapper
+    }
+    for navn in FISKERE.keys {
+        let n = FISKERE[navn]["n"]
+        for m in mapper {
+            if not fisker_bil.has(navn) and exists("{m}/{navn}-0.png") {
+                let bil = []
+                for i in range(n) { bil.push(image("{m}/{navn}-{i}.png")) }
+                fisker_bil[navn] = bil
+            }
+        }
+    }
+}
+
+fn fisker_navn(f) {
+    if FISKERE.has(f) { return FISKERE[f]["navn"] }
+    return "GUBBEN"
+}
+
+# næste fisker i rækken (springer dem over, hvis billeder mangler)
+fn næste_fisker() {
+    let i = 0
+    for k in range(FISKER_RÆKKE.len) { if FISKER_RÆKKE[k] == fisker { i = k } }
+    let k = 1
+    while k <= FISKER_RÆKKE.len {
+        let f = FISKER_RÆKKE[(i + k) % FISKER_RÆKKE.len]
+        if f == "gubben" or fisker_bil.has(f) { return f }
+        k += 1
+    }
+    return "gubben"
+}
+
 fn tegn_båd(x, t) {
     let y = VAND - 30 + int(sin(t * 2) * 2)
-    # fiskeren
+    spids = [x + 149, y - 64]
+    if FISKERE.has(fisker) and fisker_bil.has(fisker) {
+        let d = FISKERE[fisker]
+        let n = d["klar"]
+        if fisker_tilstand == "kast" {
+            let k = d["kast"]
+            n = k[min(k.len - 1, int(kast_brøk * k.len))]
+        } else if fisker_tilstand == "hiver" { n = d["hiver"] }
+        else if fisker_tilstand == "bid" { n = d["bid"] }
+        else if fisker_tilstand == "jubel" { n = d["jubel"] }
+        draw(fisker_bil[fisker][n], x + d["dx"], y + d["dy"], d["w"], d["h"])
+        spids = [x + d["dx"] + d["spids"][n][0], y + d["dy"] + d["spids"][n][1]]
+        # når hun jubler, hænger den fisk, man faktisk har fanget, på stangen
+        if fisker_tilstand == "jubel" {
+            if d.has("hænger") {
+                tegn_fangst_på_stang(x + d["dx"] + d["hænger"][0], y + d["dy"] + d["hænger"][1], t)
+            } else {
+                line(spids[0], spids[1], spids[0], spids[1] + 22, "#ffffff")
+                tegn_fangst_på_stang(spids[0], spids[1] + 22, t)
+            }
+        }
+    } else {
+        tegn_gubben(x, y)
+    }
+    tegn_skrog(x, y)
+}
+
+fn tegn_gubben(x, y) {
+    # den gamle fisker
     rect(x + 66, y - 40, 24, 24, "#f2c08a")          # hoved
     rect(x + 58, y - 48, 40, 10, "#c8964a")          # hat
     rect(x + 66, y - 56, 24, 10, "#c8964a")
@@ -14,6 +111,9 @@ fn tegn_båd(x, t) {
     # stangen
     line(x + 92, y - 10, x + 148, y - 64, "#5a3518")
     line(x + 93, y - 10, x + 149, y - 64, "#5a3518")
+}
+
+fn tegn_skrog(x, y) {
     # båden
     polygon([[x, y], [x + BÅD_B, y], [x + BÅD_B - 16, y + 30], [x + 16, y + 30]], "#9a5a2a")
     rect(x, y, BÅD_B, 6, "#c07a3a")
@@ -30,8 +130,7 @@ fn stang_spids(x) {
 }
 
 fn tegn_krog(x, y, fangst) {
-    let sp = stang_spids(x)
-    line(sp[0], sp[1], x + 149, y, "#ffffff")
+    line(spids[0], spids[1], x + 149, y, "#ffffff")
     # selve krogen
     rect(x + 147, y, 4, 16, "#c8d0dc")
     rect(x + 139, y + 12, 12, 4, "#c8d0dc")

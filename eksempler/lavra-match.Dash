@@ -1,0 +1,1137 @@
+#!/usr/bin/env dsh
+# lavra-match.Dash — LAVRA & ALARMO: Galaxy Match 3!! (JJGui)
+# bob-navn: LAVRA Match
+# bob-kategori: spil
+# bob-farve: #ff4fa0
+# bob-om: LAVRA & ALARMO Galaxy Match 3: byt Alarmo-bamser, regnbuer, krystaller, hjerter, stjerner og slik. Hver bane er en af LAVRA's sange. Fire på stribe giver en stjernebombe, fem en regnbue-hvirvel, og når måleren er fuld, giver Alarmo et MEGA HUG.
+#
+#   dsh eksempler/lavra-match.Dash
+#
+# Træk en brik over på naboen (eller tryk på to naboer) for at bytte dem.
+# Tre eller flere ens på stribe forsvinder.
+#   fire på stribe → stjernebombe: rydder 3x3 omkring sig
+#   fem på stribe  → regnbue-hvirvel: byt den med en brik, så forsvinder alle af den slags
+# Boosterne (3 af hver pr. bane): tryk på en booster og så på et felt.
+#   hammer: én brik · bombe: 3x3 · hvirvel: alle af den slags
+# ALARMO MEGA HUG: måleren fyldes, når du rydder brikker. Når den er fuld,
+# krammer Alarmo alle bamserne af brættet og lidt til.
+# Eventyrkortet: 22 baner fra Zuckerland over stranden og sneen til Alarmos slot.
+# L viser kortet, R starter forfra, P/Esc er pause, M slår lyden til og fra.
+# Rekorderne gemmes i ~/.lavra-match.
+#
+# Grafikken ligger i lavra-match/ ved siden af og er klippet ud af mockuppen
+# og LAVRA-GIF'en med lavra-match/klip.py.
+
+window("LAVRA & ALARMO Galaxy Match 3!!", 1136, 640)
+# tablet/telefon (LAVRA_FULD=1): fuld skærm, tegnefladen skaleres med; F skifter
+let fuld = env("LAVRA_FULD", "") != ""
+if fuld { fullscreen(true) }
+let W = width()
+let H = height()
+
+# ── grafikken ──
+let mappe = script.dir
+let KUNST = ""
+for d in ["{mappe}/lavra-match", "eksempler/lavra-match", "{env("HOME", ".")}/Dash/eksempler/lavra-match", "{env("HOME", ".")}/.local/share/lavra-match"] {
+    if KUNST == "" and exists("{d}/bg.png") { KUNST = d }
+}
+if KUNST == "" { fail "LAVRA Match: kan ikke finde mappen lavra-match/ med grafikken" }
+
+# brættet sidder præcis hvor det sidder i mockuppen: 8 søjler, 7 rækker
+let NX = 8
+let NY = 7
+let BX = 519
+let BY = 121
+let CW = 53.25
+let CH = 48.86
+let PS = 44          # brikkernes størrelse
+
+let NAVNE = ["bamse", "regnbue", "krystal", "hjerte", "stjerne", "slik"]
+let BRIK = []
+for n in NAVNE { BRIK.push(image("{KUNST}/{n}.png", PS, PS)) }
+let BOMBE = 6
+let HVIRVEL = 7
+let B_BOMBE = image("{KUNST}/bombe.png", PS, PS)
+let B_HVIRVEL = image("{KUNST}/hvirvel.png", PS, PS)
+let B_HAMMER = image("{KUNST}/hammer.png", 40, 40)
+let B_BG = image("{KUNST}/bg.png")
+let B_START = image("{KUNST}/start.png")
+let B_KORT = image("{KUNST}/kort.png")
+let B_LOGO = image("{KUNST}/logo.png", 372, 152)
+let LAVRA = []
+for i in range(9) { LAVRA.push(image("{KUNST}/lavra{i}.png", 545, 487)) }
+let REG_KANT = ["#ff4664", "#ff9628", "#ffe13c", "#46d26e", "#3c96ff", "#aa5aff"]
+let FARVE = ["#d9a26a", "#ff6aa0", "#7a8cff", "#ff5ad8", "#ffd23c", "#ff8ad0"]
+
+# ── eventyret: 22 baner på kortet, fra Zuckerland til Alarmos slot ──
+# [x, y, område] på kortet (i kortets egen størrelse 1672x941), i den rækkefølge man spiller dem
+let STEDER = [
+    [577, 750, "ZUCKERLAND"], [733, 692, "REGENBOGEN"], [450, 540, "ZUCKERLAND"], [408, 452, "ZUCKERLAND"],
+    [515, 393, "LOLLIPOP-WALD"], [634, 380, "LOLLIPOP-WALD"], [678, 312, "LOLLIPOP-WALD"], [790, 282, "LAVRA FITNESS"],
+    [904, 507, "STRAND"], [1026, 535, "STRAND"], [1020, 640, "WASSERFALL"], [1197, 590, "WASSERFALL"],
+    [1347, 550, "WASSERFALL"], [1512, 537, "SCHNEEDORF"], [1563, 440, "SCHNEEDORF"], [1511, 388, "SCHNEEDORF"],
+    [1135, 298, "KRISTALLBERG"], [1207, 247, "KRISTALLBERG"], [1320, 240, "KRISTALLBERG"], [1414, 210, "SCHLOSSTREPPE"],
+    [1473, 184, "SCHLOSSTREPPE"], [1480, 122, "ALARMOS SCHLOSS"],
+]
+# LAVRA's sange er særlige baner undervejs
+let SANGE = {"0": "ICH SEH DICH NICHT, ABER ICH HÖR DICH!!", "7": "IM BRAUTKLEID IM FITNESSSTUDIO!!",
+             "9": "MIT THERMOUNTERWÄSCHE AM STRAND!!", "15": "IM BIKINI AUF DER SKIPISTE!!",
+             "20": "IM PYJAMA AUF DEM ROTEN TEPPICH!!", "21": "ALARMO GIBT ALLES!!"}
+# animerede covers til sangene (lavra-match/sang-<navn><0-8>.png)
+let SANG_ANIM = {"0": "seh", "9": "strand", "15": "skipiste", "20": "pyjama"}
+let ANIM = {}
+for k in SANG_ANIM.keys {
+    let n = SANG_ANIM[k]
+    if exists("{KUNST}/sang-{n}0.png") {
+        let l = []
+        for i in range(9) { l.push(image("{KUNST}/sang-{n}{i}.png", 400, 400)) }
+        ANIM[k] = l
+    }
+}
+# covers lavet med "veruca gif … --bane N" hedder sang-bane<nr>-<0-8>.png
+for b in range(22) {
+    if not ANIM.has("{b}") {
+        # nyt navn: sang-bane<nr>-<k>.png, gammelt: sang-bane<nr><k>.png
+        let st = ""
+        if exists("{KUNST}/sang-bane{b}-0.png") { st = "{KUNST}/sang-bane{b}-" }
+        else if exists("{KUNST}/sang-bane{b}0.png") and exists("{KUNST}/sang-bane{b}8.png") { st = "{KUNST}/sang-bane{b}" }
+        if st != "" {
+            let l = []
+            for i in range(9) { l.push(image("{st}{i}.png", 400, 400)) }
+            ANIM["{b}"] = l
+        }
+    }
+}
+fn cover(i, x, y, s) {
+    let k = "{i}"
+    if ANIM.has(k) { draw(ANIM[k][int(tid / 0.18) % 9], x, y, s, s) }
+}
+let BANER = []
+let tæller = {}
+for i in range(STEDER.len) {
+    let st = STEDER[i]
+    let omr = st[2]
+    if tæller.has(omr) { tæller[omr] = tæller[omr] + 1 } else { tæller[omr] = 1 }
+    let navn = "{omr} {tæller[omr]}"
+    let sang = false
+    if SANGE.has("{i}") {
+        navn = SANGE["{i}"]
+        sang = true
+    }
+    # målene vokser hen ad vejen: 2 slags i starten, 3 slags senere
+    let t1 = (i * 2) % 6
+    let t2 = (i * 2 + 3) % 6
+    let t3 = (i + 1) % 6
+    if t3 == t1 or t3 == t2 { t3 = (t3 + 1) % 6 }
+    if t3 == t1 or t3 == t2 { t3 = (t3 + 1) % 6 }
+    let n = min(35, 10 + i)
+    let mål = [[t1, n], [t2, n]]
+    if i >= 6 { mål.push([t3, n - 4]) }
+    if i >= 11 and i % 3 == 2 { mål[mål.len - 1] = [BOMBE, 2 + int(i / 8)] }
+    if i == 0 { mål = [[0, 12], [1, 12], [2, 12]] }
+    if i == STEDER.len - 1 { mål = [[0, 40], [BOMBE, 3], [HVIRVEL, 1]] }
+    let base = 1200 + i * 160
+    BANER.push({"navn": navn, "område": omr, "sang": sang, "mål": mål, "træk": 22 + int(i / 3),
+                "stjerner": [base, base * 2, base * 3],
+                "x": int(st[0] * 1136 / 1672), "y": int(st[1] * 640 / 941)})
+}
+
+# ── lyd ──
+let lyd_til = true
+let LYD_BYT = sound("triangle", 440, 660, 0.06, 0.15)
+let LYD_NEJ = sound("square", 220, 160, 0.12, 0.15)
+let LYD_POP = sound("sine", 660, 990, 0.09, 0.22)
+let LYD_BOM = sound("noise", 400, 80, 0.35, 0.35)
+let LYD_SPECIAL = sound("triangle", 523, 1046, 0.25, 0.3)
+let LYD_HUG = sound("sine", 330, 990, 0.6, 0.35)
+let LYD_SEJR = sound("triangle", 392, 1175, 0.6, 0.4)
+let LYD_TAB = sound("square", 330, 110, 0.5, 0.25)
+fn spil_lyd(l) { if lyd_til { play(l) } }
+
+# ── rekorder: "nr stjerner point" pr. linje ──
+let GEM = "{env("HOME", ".")}/.lavra-match"
+let REKORD = {}
+if exists(GEM) {
+    for l in read(GEM).lines() {
+        let d = l.trim().split()
+        if d.len >= 3 { REKORD[d[0]] = [int(d[1]), int(d[2])] }
+    }
+}
+fn gem_rekord(nr, stj, point) {
+    let k = "{nr}"
+    if REKORD.has(k) {
+        let g = REKORD[k]
+        if stj < g[0] { stj = g[0] }
+        if point < g[1] { point = g[1] }
+    }
+    REKORD[k] = [stj, point]
+    let s = []
+    for k2 in REKORD.keys { s.push("{k2} {REKORD[k2][0]} {REKORD[k2][1]}") }
+    write(GEM, s.join("\n") + "\n")
+}
+fn låst(nr) {
+    if nr == 0 { return false }
+    return not REKORD.has("{nr - 1}")
+}
+
+# ── brættet: NX*NY felter, -1 er tomt ──
+let NN = NX * NY
+let felt = []
+let dy = []        # hvor højt over sin plads brikken tegnes (falder ned)
+let skala = []     # 1.0 normalt, mindre mens brikken forsvinder
+for i in range(NN) {
+    felt.push(-1)
+    dy.push(0.0)
+    skala.push(1.0)
+}
+let nr = 0
+let træk = 0
+let point = 0
+let samlet = {}
+let tilstand = "klar"   # klar, bytter, tilbage, fjerner, falder, slut
+let t_anim = 0.0
+let byt_a = -1
+let byt_b = -1
+let fjern = {}
+let combo = 0
+let valgt = -1
+let træk_start = -1
+let skærm = "start"
+let pause = false
+let vundet = false
+let tid = 0.0
+let booster = [3, 3, 3]
+let booster_valgt = -1
+let hug = 0.0
+let sidste_stj = 0
+
+# store tekster midt på brættet
+let besked = ""
+let besked_t = 0.0
+let besked_farve = "#ffffff"
+fn sig(s, c) {
+    besked = s
+    besked_t = 1.6
+    besked_farve = c
+}
+
+let gnister = []
+fn fx(i) { return BX + int((i % NX) * CW + CW / 2) }
+fn fy(i) { return BY + int(int(i / NX) * CH + CH / 2) }
+fn gnist(i, farve) {
+    for k in range(6) {
+        let v = random() * 6.283
+        let f = 60 + random() * 180
+        gnister.push({"x": fx(i), "y": fy(i), "vx": cos(v) * f, "vy": sin(v) * f - 120, "liv": 0.4 + random() * 0.4, "farve": farve})
+    }
+}
+
+fn tilfældig() { return int(random() * 6) }
+fn normal(t) { return t >= 0 and t < 6 }
+
+# ── tre på stribe ──
+let lange = []      # [felter] for striber på 4+ (bliver til bomber og hvirvler)
+fn find_match() {
+    let m = {}
+    lange = []
+    for y in range(NY) {
+        let x = 0
+        while x < NX {
+            let t = felt[y * NX + x]
+            let l = 1
+            while x + l < NX and normal(t) and felt[y * NX + x + l] == t { l += 1 }
+            if normal(t) and l >= 3 {
+                let run = []
+                for k in range(l) {
+                    m[y * NX + x + k] = true
+                    run.push(y * NX + x + k)
+                }
+                if l >= 4 { lange.push(run) }
+            }
+            x += l
+        }
+    }
+    for x in range(NX) {
+        let y = 0
+        while y < NY {
+            let t = felt[y * NX + x]
+            let l = 1
+            while y + l < NY and normal(t) and felt[(y + l) * NX + x] == t { l += 1 }
+            if normal(t) and l >= 3 {
+                let run = []
+                for k in range(l) {
+                    m[(y + k) * NX + x] = true
+                    run.push((y + k) * NX + x)
+                }
+                if l >= 4 { lange.push(run) }
+            }
+            y += l
+        }
+    }
+    return m
+}
+
+fn nabo(a, b) {
+    return abs(a % NX - b % NX) + abs(int(a / NX) - int(b / NX)) == 1
+}
+
+fn byt(a, b) {
+    let t = felt[a]
+    felt[a] = felt[b]
+    felt[b] = t
+}
+
+fn naboer_af(i) {
+    let l = []
+    if i % NX < NX - 1 { l.push(i + 1) }
+    if i + NX < NN { l.push(i + NX) }
+    return l
+}
+
+# første træk der virker (til test og "ingen træk"-tjekket)
+fn find_træk() {
+    for i in range(NN) {
+        if not normal(felt[i]) and felt[i] >= 0 {
+            if i % NX < NX - 1 { return [i, i + 1] }
+            return [i, i - 1]
+        }
+    }
+    for i in range(NN) {
+        for j in naboer_af(i) {
+            byt(i, j)
+            let m = find_match()
+            byt(i, j)
+            if m.keys.len > 0 { return [i, j] }
+        }
+    }
+    return nil
+}
+
+fn fyld() {
+    let ok = false
+    while not ok {
+        for i in range(NN) {
+            let t = tilfældig()
+            let x = i % NX
+            let y = int(i / NX)
+            let forsøg = 0
+            while forsøg < 10 and ((x >= 2 and felt[i - 1] == t and felt[i - 2] == t) or (y >= 2 and felt[i - NX] == t and felt[i - 2 * NX] == t)) {
+                t = tilfældig()
+                forsøg += 1
+            }
+            felt[i] = t
+            dy[i] = -1.0 * (NY - y) * CH - 40.0
+            skala[i] = 1.0
+        }
+        ok = find_match().keys.len == 0 and find_træk() != nil
+    }
+}
+
+let intro = -1
+fn vælg_bane(n) {
+    if ANIM.has("{n}") {
+        intro = n
+        skærm = "intro"
+    } else { start_bane(n) }
+}
+
+fn start_bane(n) {
+    nr = n
+    let b = BANER[nr]
+    træk = b.træk
+    point = 0
+    samlet = {}
+    for m in b.mål { samlet["{m[0]}"] = 0 }
+    combo = 0
+    valgt = -1
+    booster = [3, 3, 3]
+    booster_valgt = -1
+    hug = 0.0
+    sidste_stj = 0
+    vundet = false
+    pause = false
+    fyld()
+    tilstand = "falder"
+    skærm = "spil"
+    sig("LOS GEHT'S, LAVRA!!", "#ffd23c")
+}
+
+fn alle_mål_nået() {
+    for m in BANER[nr].mål {
+        if samlet["{m[0]}"] < m[1] { return false }
+    }
+    return true
+}
+
+fn tæl(t) {
+    let k = "{t}"
+    if samlet.has(k) { samlet[k] = samlet[k] + 1 }
+}
+
+fn område(i, r, sæt) {
+    let x0 = i % NX
+    let y0 = int(i / NX)
+    for yy in range(y0 - r, y0 + r + 1) {
+        for xx in range(x0 - r, x0 + r + 1) {
+            if xx >= 0 and xx < NX and yy >= 0 and yy < NY { sæt[yy * NX + xx] = true }
+        }
+    }
+}
+
+fn alle_af(t, sæt) {
+    for j in range(NN) {
+        if felt[j] == t { sæt[j] = true }
+    }
+}
+
+# specialbrikker i et sæt går af og tager mere med (og kan sætte hinanden i gang)
+fn udløs(sæt) {
+    let gjort = {}
+    let mere = true
+    while mere {
+        mere = false
+        for k in sæt.keys {
+            if not gjort.has(k) {
+                gjort[k] = true
+                if felt[k] == BOMBE {
+                    område(k, 1, sæt)
+                    mere = true
+                } else if felt[k] == HVIRVEL {
+                    alle_af(tilfældig(), sæt)
+                    mere = true
+                }
+            }
+        }
+    }
+}
+
+fn begynd_fjern(m) {
+    fjern = m
+    let før = fjern.keys.len
+    let specials = 0
+    for k in fjern.keys {
+        if not normal(felt[k]) and felt[k] >= 0 { specials += 1 }
+    }
+    udløs(fjern)
+    tilstand = "fjerner"
+    t_anim = 0.0
+    combo += 1
+    if specials > 0 {
+        spil_lyd(LYD_BOM)
+        sig("BOOOM!!", "#ffd23c")
+    } else {
+        spil_lyd(LYD_POP)
+        if combo == 2 { sig("COMBO x2!!", "#7dffa0") }
+        if combo == 3 { sig("COMBO x3!! WAHNSINN!!", "#7dffa0") }
+        if combo >= 4 { sig("COMBO x{combo}!! LAVRA ROCKT!!", "#ff6aa0") }
+    }
+}
+
+fn afslut_fjern() {
+    # 4 på stribe → bombe, 5+ → hvirvel, der hvor du byttede (ellers i midten)
+    let nye = []
+    for run in lange {
+        let pos = run[int(run.len / 2)]
+        for k in run {
+            if k == byt_a or k == byt_b { pos = k }
+        }
+        let t = BOMBE
+        if run.len >= 5 { t = HVIRVEL }
+        nye.push([pos, t])
+    }
+    let n = 0
+    for k in fjern.keys {
+        let t = felt[k]
+        if t >= 0 {
+            tæl(t)
+            if normal(t) { gnist(k, FARVE[t]) } else { gnist(k, "#ffffff") }
+            n += 1
+        }
+        felt[k] = -1
+        skala[k] = 1.0
+    }
+    point += n * 20 * combo
+    hug = min(1.0, hug + n / 45.0)
+    for p in nye {
+        if felt[p[0]] == -1 {
+            felt[p[0]] = p[1]
+            spil_lyd(LYD_SPECIAL)
+            if p[1] == HVIRVEL { sig("REGENBOGEN-WIRBEL!!", "#ff6aa0") } else { sig("STERNENBOMBE!!", "#ffd23c") }
+        }
+    }
+    # tyngdekraft: hver søjle samles nedad, nye brikker kommer oppefra
+    for x in range(NX) {
+        let skriv = NY - 1
+        let y = NY - 1
+        while y >= 0 {
+            let i = y * NX + x
+            if felt[i] != -1 {
+                let mål = skriv * NX + x
+                if mål != i {
+                    felt[mål] = felt[i]
+                    dy[mål] = dy[i] - (skriv - y) * CH
+                    felt[i] = -1
+                }
+                skriv -= 1
+            }
+            y -= 1
+        }
+        let mangler = skriv + 1
+        for yy in range(mangler) {
+            let i = yy * NX + x
+            felt[i] = tilfældig()
+            dy[i] = -1.0 * mangler * CH - 30.0
+            skala[i] = 1.0
+        }
+    }
+    byt_a = -1
+    byt_b = -1
+    tilstand = "falder"
+}
+
+fn stjerner_for(p) {
+    let s = 0
+    for g in BANER[nr].stjerner {
+        if p >= g { s += 1 }
+    }
+    return s
+}
+
+fn tjek_slut() {
+    if alle_mål_nået() {
+        tilstand = "slut"
+        vundet = true
+        point += træk * 100
+        let stj = max(1, stjerner_for(point))
+        gem_rekord(nr, stj, point)
+        spil_lyd(LYD_SEJR)
+        sig("SUPER, LAVRA!!", "#ffd23c")
+        return true
+    }
+    if træk <= 0 {
+        tilstand = "slut"
+        vundet = false
+        spil_lyd(LYD_TAB)
+        return true
+    }
+    return false
+}
+
+fn prøv_byt(a, b) {
+    if tilstand != "klar" or not nabo(a, b) { return nil }
+    byt_a = a
+    byt_b = b
+    byt(a, b)
+    tilstand = "bytter"
+    t_anim = 0.0
+    combo = 0
+    spil_lyd(LYD_BYT)
+}
+
+fn efter_byt() {
+    let a = felt[byt_a]
+    let b = felt[byt_b]
+    let m = {}
+    # specialbrikker der byttes, går af med det samme
+    if a == HVIRVEL or b == HVIRVEL {
+        let andet = b
+        if b == HVIRVEL { andet = a }
+        if normal(andet) {
+            alle_af(andet, m)
+            m[byt_a] = true
+            m[byt_b] = true
+            felt[byt_a] = andet
+            felt[byt_b] = andet
+        } else {
+            for j in range(NN) { m[j] = true }      # hvirvel + special: hele brættet
+        }
+    } else if a == BOMBE and b == BOMBE {
+        område(byt_b, 2, m)
+    } else {
+        if a == BOMBE { område(byt_a, 1, m) }
+        if b == BOMBE { område(byt_b, 1, m) }
+    }
+    for k in find_match().keys { m[k] = true }
+    if m.keys.len == 0 {
+        byt(byt_a, byt_b)
+        tilstand = "tilbage"
+        t_anim = 0.0
+        spil_lyd(LYD_NEJ)
+        return nil
+    }
+    træk -= 1
+    if træk == 3 { sig("NUR NOCH 3 ZÜGE!!", "#ff6aa0") }
+    begynd_fjern(m)
+}
+
+# boosterne og Alarmo koster ikke et træk
+fn brug_booster(i) {
+    let m = {}
+    if booster_valgt == 0 { m[i] = true }
+    if booster_valgt == 1 { område(i, 1, m) }
+    if booster_valgt == 2 {
+        let t = felt[i]
+        if normal(t) { alle_af(t, m) } else { m[i] = true }
+    }
+    booster[booster_valgt] -= 1
+    booster_valgt = -1
+    combo = 0
+    begynd_fjern(m)
+}
+
+fn mega_hug() {
+    let m = {}
+    alle_af(0, m)
+    let n = 0
+    while n < 10 {
+        m[int(random() * NN)] = true
+        n += 1
+    }
+    hug = 0.0
+    combo = 0
+    spil_lyd(LYD_HUG)
+    begynd_fjern(m)
+    sig("ALARMO MEGA HUG!!", "#ff6aa0")
+}
+
+fn opdater(dt) {
+    t_anim += dt
+    if tilstand == "bytter" and t_anim >= 0.14 { efter_byt() }
+    else if tilstand == "tilbage" and t_anim >= 0.14 { tilstand = "klar" }
+    else if tilstand == "fjerner" {
+        for k in fjern.keys { skala[k] = max(0.0, 1.0 - t_anim / 0.22) }
+        if t_anim >= 0.22 { afslut_fjern() }
+    } else if tilstand == "falder" {
+        let stille = true
+        for i in range(NN) {
+            if dy[i] < 0 {
+                dy[i] = min(0.0, dy[i] + dt * (800 + abs(dy[i]) * 3))
+                stille = false
+            }
+        }
+        if stille {
+            let m = find_match()
+            if m.keys.len > 0 { begynd_fjern(m) }
+            else if not tjek_slut() {
+                tilstand = "klar"
+                combo = 0
+                let s = stjerner_for(point)
+                if s > sidste_stj {
+                    sidste_stj = s
+                    sig("STERN {s}!!", "#ffd23c")
+                }
+                if find_træk() == nil {
+                    sig("ALARMO MISCHT NEU!!", "#7dffa0")
+                    fyld()
+                    tilstand = "falder"
+                }
+            }
+        }
+    }
+}
+
+# ═════════════════════════════ TEGNING ═══════════════════════════════
+
+fn med_komma(n) {
+    let s = "{n}"
+    let ud = ""
+    let i = 0
+    let l = s.len
+    for c in s {
+        if i > 0 and (l - i) % 3 == 0 { ud = ud + "," }
+        ud = ud + c
+        i += 1
+    }
+    return ud
+}
+
+fn skygge_tekst(x, y, s, c, st) {
+    text(x + 2, y + 2, s, "#14082a", st)
+    text(x, y, s, c, st)
+}
+
+fn midt_tekst(cx, y, s, c, st) {
+    skygge_tekst(cx - text_width(s, st) / 2, y, s, c, st)
+}
+
+fn stjerne(cx, cy, r, c) {
+    let pts = []
+    for i in range(10) {
+        let rr = r
+        if i % 2 == 1 { rr = r * 0.45 }
+        let a = -1.5708 + i * 0.6283
+        pts.push([cx + cos(a) * rr, cy + sin(a) * rr])
+    }
+    polygon(pts, c)
+}
+
+fn tegn_brik(i, x, y) {
+    let t = felt[i]
+    if t < 0 { return nil }
+    let s = int(PS * skala[i])
+    if s <= 2 { return nil }
+    let px = x + int((CW - s) / 2)
+    let py = y + int((CH - s) / 2)
+    if t == BOMBE { draw(B_BOMBE, px, py, s, s) }
+    else if t == HVIRVEL {
+        # hvirvlen pulserer lidt
+        let p = int(sin(tid * 8) * 2)
+        draw(B_HVIRVEL, px - p, py - p, s + 2 * p, s + 2 * p)
+    } else { draw(BRIK[t], px, py, s, s) }
+}
+
+fn tegn_bræt() {
+    draw(B_BG, 0, 0)
+    for i in range(NN) {
+        let x = BX + int((i % NX) * CW)
+        let y = BY + int(int(i / NX) * CH)
+        let c = "#2c1458"
+        if (i % NX + int(i / NX)) % 2 == 0 { c = "#3a1c6c" }
+        round_rect(x + 2, y + 2, int(CW) - 3, int(CH) - 3, 7, c)
+    }
+    if valgt >= 0 {
+        let x = BX + int((valgt % NX) * CW)
+        let y = BY + int(int(valgt / NX) * CH)
+        round_rect(x, y, int(CW) + 1, int(CH) + 1, 9, "#ffffff70")
+    }
+    let f = 0.0
+    if tilstand == "bytter" or tilstand == "tilbage" { f = 1.0 - min(1.0, t_anim / 0.14) }
+    for i in range(NN) {
+        let x = BX + int((i % NX) * CW)
+        let y = BY + int(int(i / NX) * CH + dy[i])
+        if f > 0 and (i == byt_a or i == byt_b) {
+            let andet = byt_b
+            if i == byt_b { andet = byt_a }
+            x += int(((andet % NX) - (i % NX)) * CW * f)
+            y += int((int(andet / NX) - int(i / NX)) * CH * f)
+        }
+        # brikker der stadig er over brættet, vises ikke endnu
+        if y >= BY - 4 { tegn_brik(i, x, y) }
+    }
+}
+
+fn tegn_ramme() {
+    # topbjælken
+    let lv = "{nr + 1}"
+    if nr + 1 < 10 { lv = "0{nr + 1}" }
+    skygge_tekst(698, 51, lv, "#ffffff", 2)
+    let ps = med_komma(point)
+    let pst = 3
+    if text_width(ps, 3) > 100 { pst = 2 }
+    skygge_tekst(760, 59 - pst * 4, ps, "#ffd23c", pst)
+    let tc = "#ffd23c"
+    if træk <= 3 { tc = "#ff6aa0" }
+    skygge_tekst(936, 46, "{træk}", tc, 3)
+    if not lyd_til { text(1020, 86, "LYD FRA", "#ff6aa0", 1) }
+    # målene
+    let ry = [130, 173, 216]
+    let k = 0
+    for m in BANER[nr].mål {
+        if k < 3 {
+            let y = ry[k]
+            if m[0] == BOMBE { draw(B_BOMBE, 984, y, 40, 40) }
+            else if m[0] == HVIRVEL { draw(B_HVIRVEL, 984, y, 40, 40) }
+            else { draw(BRIK[m[0]], 984, y, 40, 40) }
+            let have = samlet["{m[0]}"]
+            let c = "#ffffff"
+            if have >= m[1] { c = "#7dffa0" }
+            skygge_tekst(1034, y + 12, "{min(have, m[1])}/{m[1]}", c, 2)
+        }
+        k += 1
+    }
+    # boosterne: antal i de hvide mærker, og den valgte lyser
+    let by = [362, 418, 476]
+    let bt = [336, 393, 450]
+    for i in range(3) {
+        if booster_valgt == i { round_rect(1000, bt[i], 104, 52, 16, "#ffffff40") }
+        let s = "{booster[i]}"
+        text(1086 - text_width(s, 2) / 2, by[i] - 8, s, "#1a0a34", 2)
+    }
+    # ALARMO MEGA HUG: måleren, og knappen lyser når den er klar
+    if hug < 1.0 {
+        round_rect(577, 495, 313, 120, 40, "#0a041880")
+        round_rect(700, 592, 170, 12, 6, "#1a0a34")
+        round_rect(700, 592, max(12, int(170 * hug)), 12, 6, "#ff6aa0")
+        text(830, 578, "{int(hug * 100)}%", "#ffffff", 1)
+    } else {
+        let a = ["30", "50", "70", "90", "b0"][int(abs(sin(tid * 5)) * 4.99)]
+        round_rect(575, 493, 317, 124, 42, "#ffd23c" + a)
+        midt_tekst(733, 598, "KLAR! TRYK!", "#ffffff", 1)
+    }
+    # stjernebjælken
+    let gr = BANER[nr].stjerner
+    let fyld = min(1.0, point / gr[2])
+    round_rect(912, 553, int(210 * fyld), 22, 11, "#ff6aa055")
+    let sx = [966, 1034, 1102]
+    for i in range(3) {
+        if point >= gr[i] { stjerne(sx[i], 565, 19, "#ffd23c") }
+    }
+    # Alarmo-bombe som musemarkør, når en booster er valgt
+    if booster_valgt >= 0 {
+        let m = mouse()
+        if booster_valgt == 0 { draw(B_HAMMER, m[0] - 10, m[1] - 30, 40, 40) }
+        if booster_valgt == 1 { draw(B_BOMBE, m[0] - 10, m[1] - 30, 36, 36) }
+        if booster_valgt == 2 { draw(B_HVIRVEL, m[0] - 10, m[1] - 30, 36, 36) }
+    }
+    if besked_t > 0 {
+        let st = 4
+        if text_width(besked, 4) > 400 { st = 3 }
+        if text_width(besked, 3) > 400 { st = 2 }
+        let y = BY + int(NY * CH / 2) - 16 - int((1.6 - besked_t) * 20)
+        midt_tekst(BX + int(NX * CW / 2), y, besked, besked_farve, st)
+    }
+}
+
+fn tegn_gnister(dt) {
+    let nye = []
+    for g in gnister {
+        g.liv -= dt
+        g.x += g.vx * dt
+        g.y += g.vy * dt
+        g.vy += 420 * dt
+        if g.liv > 0 {
+            rect(int(g.x), int(g.y), 5, 5, g.farve)
+            nye.push(g)
+        }
+    }
+    gnister = nye
+}
+
+fn knap(x, y, w, h, s, farve) {
+    let m = mouse()
+    let over = m[0] >= x and m[0] < x + w and m[1] >= y and m[1] < y + h
+    round_rect(x - 3, y - 3, w + 6, h + 6, 18, farve)
+    let c = "#2a0e52"
+    if over { c = "#4a1c86" }
+    round_rect(x, y, w, h, 16, c)
+    text(x + (w - text_width(s, 2)) / 2, y + (h - 16) / 2, s, "#ffffff", 2)
+    return over and clicked()
+}
+
+fn boks(bx, by, bw, bh) {
+    rect(0, 0, W, H, "#0a041890")
+    round_rect(bx - 4, by - 4, bw + 8, bh + 8, 26, "#ff4fd8")
+    round_rect(bx, by, bw, bh, 24, "#1a0836")
+}
+
+fn tegn_slut() {
+    let bw = 520
+    let bx = BX + int(NX * CW / 2) - bw / 2
+    let by = 150
+    boks(bx, by, bw, 300)
+    if vundet {
+        midt_tekst(bx + bw / 2, by + 28, "SONG GESCHAFFT!!", "#ffd23c", 3)
+        let stj = max(1, stjerner_for(point))
+        for i in range(3) {
+            let c = "#3a2a60"
+            if i < stj { c = "#ffd23c" }
+            stjerne(bx + bw / 2 + (i - 1) * 80, by + 110, 32, c)
+        }
+        midt_tekst(bx + bw / 2, by + 160, "{med_komma(point)} PUNKTE", "#ffffff", 2)
+        if nr + 1 < BANER.len {
+            if knap(bx + 30, by + 220, 220, 54, "NÆSTE BANE", "#7dffa0") or pressed("enter") { vælg_bane(nr + 1) }
+        } else {
+            text(bx + 40, by + 238, "Eventyret er klaret!", "#7dffa0", 2)
+        }
+        if knap(bx + 270, by + 220, 220, 54, "KORT", "#c8b8ff") { skærm = "kort" }
+    } else {
+        midt_tekst(bx + bw / 2, by + 40, "KEINE ZÜGE MEHR...", "#ff6aa0", 3)
+        midt_tekst(bx + bw / 2, by + 110, "{med_komma(point)} PUNKTE", "#ffffff", 2)
+        if knap(bx + 30, by + 220, 220, 54, "PRØV IGEN", "#ffd23c") or pressed("enter") { start_bane(nr) }
+        if knap(bx + 270, by + 220, 220, 54, "KORT", "#c8b8ff") { skærm = "kort" }
+    }
+}
+
+fn tegn_pause() {
+    let bw = 420
+    let bx = BX + int(NX * CW / 2) - bw / 2
+    boks(bx, 170, bw, 260)
+    midt_tekst(bx + bw / 2, 200, "PAUSE", "#ffd23c", 4)
+    if knap(bx + 60, 270, 300, 50, "FORTSÆT", "#7dffa0") { pause = false }
+    if knap(bx + 60, 340, 300, 50, "KORT", "#c8b8ff") {
+        pause = false
+        skærm = "kort"
+    }
+}
+
+fn samlede_stjerner() {
+    let n = 0
+    for k in REKORD.keys { n += REKORD[k][0] }
+    return n
+}
+
+# hvor langt er man nået? (første bane der ikke er klaret)
+fn nu_bane() {
+    for i in range(BANER.len) {
+        if not REKORD.has("{i}") { return i }
+    }
+    return BANER.len - 1
+}
+
+# startskærmen: LAVRA og Alarmo danser
+fn tegn_start() {
+    draw(B_START, 0, 0)
+    draw(LAVRA[int(tid / 0.15) % 9], 20, 120, 545, 487)
+    draw(B_LOGO, 100, 6, 372, 152)
+    midt_tekst(850, 150, "EIN GALAXY-ABENTEUER", "#ffffff", 3)
+    midt_tekst(850, 190, "MIT LAVRA UND ALARMO!!", "#ffd23c", 3)
+    let nået = nu_bane()
+    text(700, 250, "Bane {nået + 1} af {BANER.len}", "#c8b8ff", 2)
+    text(700, 278, "Stjerner: {samlede_stjerner()} / {BANER.len * 3}", "#c8b8ff", 2)
+    stjerne(684, 285, 9, "#ffd23c")
+    if knap(700, 340, 300, 70, "SPIL!", "#ff4fd8") or pressed("enter") or pressed("space") { skærm = "kort" }
+    if knap(1000, 560, 110, 50, "LUK", "#8a7ab8") { exit 0 }
+    text(700, 440, "Træk en brik over på naboen.", "#8a7ab8", 1)
+    text(700, 458, "4 på stribe: stjernebombe, 5: regnbue-hvirvel.", "#8a7ab8", 1)
+    text(700, 476, "Fyld måleren, så giver Alarmo et MEGA HUG!", "#8a7ab8", 1)
+}
+
+# sang-intro: det animerede cover, før man spiller sangen
+fn tegn_intro() {
+    draw(B_START, 0, 0)
+    round_rect(56, 56, 528, 528, 26, REG_KANT[int(tid * 4) % 6])
+    cover(intro, 64, 64, 512)
+    let b = BANER[intro]
+    midt_tekst(860, 110, "BANE {intro + 1}  ·  LAVRA-SONG", "#ff6aa0", 2)
+    let ord = b.navn.split(" ")
+    let l = ""
+    let ly = 160
+    for o in ord {
+        if text_width(l + " " + o, 3) > 460 {
+            midt_tekst(860, ly, l.trim(), "#ffd23c", 3)
+            ly += 34
+            l = ""
+        }
+        l = l + " " + o
+    }
+    midt_tekst(860, ly, l.trim(), "#ffd23c", 3)
+    text(660, ly + 70, "MÅL:", "#c8b8ff", 2)
+    let my = ly + 100
+    for m in b.mål {
+        if m[0] == BOMBE { draw(B_BOMBE, 660, my, 40, 40) }
+        else if m[0] == HVIRVEL { draw(B_HVIRVEL, 660, my, 40, 40) }
+        else { draw(BRIK[m[0]], 660, my, 40, 40) }
+        skygge_tekst(712, my + 12, "x {m[1]}", "#ffffff", 2)
+        my += 46
+    }
+    text(660, my + 6, "{b.træk} træk", "#c8b8ff", 2)
+    if knap(846, 540, 260, 64, "LOS GEHT'S!!", "#ff4fd8") or pressed("enter") or pressed("space") { start_bane(intro) }
+    if knap(660, 547, 160, 50, "< KORT", "#c8b8ff") or pressed("esc") { skærm = "kort" }
+}
+
+# eventyrkortet: tryk på en bane
+fn tegn_kort() {
+    draw(B_KORT, 0, 0)
+    let m = mouse()
+    let nu = nu_bane()
+    for i in range(BANER.len) {
+        let b = BANER[i]
+        let x = b.x
+        let y = b.y
+        let lås = låst(i)
+        let over = abs(m[0] - x) < 26 and abs(m[1] - y) < 18
+        if lås {
+            round_rect(x - 22, y - 12, 44, 24, 12, "#1a0a34b0")
+            text(x - text_width("{i + 1}", 1) / 2, y - 4, "{i + 1}", "#8a7ab8", 1)
+        } else {
+            if over { round_rect(x - 28, y - 18, 56, 36, 18, "#ffffff80") }
+            if i == nu {
+                let p = ["40", "60", "80", "a0"][int(abs(sin(tid * 4)) * 3.99)]
+                round_rect(x - 30, y - 20, 60, 40, 20, "#ffd23c" + p)
+            }
+            let s = "{i + 1}"
+            text(x - text_width(s, 2) / 2 + 1, y - 7, s, "#ffffff", 2)
+            text(x - text_width(s, 2) / 2, y - 8, s, "#5a1a8a", 2)
+            if REKORD.has("{i}") {
+                let r = REKORD["{i}"]
+                for k in range(3) {
+                    let c = "#2a1650"
+                    if k < r[0] { c = "#ffd23c" }
+                    stjerne(x - 14 + k * 14, y - 20, 7, c)
+                }
+            }
+        }
+        if b.sang and not lås { stjerne(x + 24, y + 8, 6, "#ff6aa0") }
+        if over and not lås and clicked() { vælg_bane(i) }
+    }
+    # Alarmo hopper over den bane man er nået til
+    let b = BANER[nu]
+    let hop = int(abs(sin(tid * 3)) * 10)
+    draw(BRIK[0], b.x - 18, b.y - 62 - hop, 36, 36)
+    # bane-info når musen er over en bane
+    for i in range(BANER.len) {
+        let bb = BANER[i]
+        if abs(m[0] - bb.x) < 26 and abs(m[1] - bb.y) < 18 {
+            let t = "{i + 1}: {bb.navn}"
+            let w = text_width(t, 1) + 20
+            let bx = min(W - w - 8, max(8, bb.x - w / 2))
+            round_rect(bx, bb.y + 22, w, 26, 10, "#1a0836e0")
+            text(bx + 10, bb.y + 31, t, "#ffffff", 1)
+            if ANIM.has("{i}") and not låst(i) {
+                let cy = bb.y - 200
+                if cy < 8 { cy = bb.y + 56 }
+                let cx = min(W - 188, max(8, bb.x - 90))
+                round_rect(cx - 4, cy - 4, 188, 188, 14, "#ff4fd8")
+                cover(i, cx, cy, 180)
+            }
+        }
+    }
+    if knap(W - 140, 14, 120, 46, "< START", "#ff4fd8") { skærm = "start" }
+    round_rect(W - 230, H - 44, 222, 36, 14, "#1a0836d0")
+    stjerne(W - 210, H - 26, 10, "#ffd23c")
+    text(W - 192, H - 33, "{samlede_stjerner()} / {BANER.len * 3}   Esc: start", "#ffffff", 1)
+}
+
+fn felt_ved(mx, my) {
+    if mx < BX or my < BY or mx >= BX + NX * CW or my >= BY + NY * CH { return -1 }
+    return int((my - BY) / CH) * NX + int((mx - BX) / CW)
+}
+
+fn inde(m, x, y, w, h) { return m[0] >= x and m[0] < x + w and m[1] >= y and m[1] < y + h }
+
+# mus og touch
+fn input_spil() {
+    let m = mouse()
+    if clicked() {
+        # topbjælken: tandhjul og pause
+        if inde(m, 1019, 31, 48, 51) {
+            lyd_til = not lyd_til
+            return nil
+        }
+        if inde(m, 1077, 31, 48, 51) {
+            pause = true
+            return nil
+        }
+        if tilstand != "klar" { return nil }
+        # boosterne
+        let bt = [336, 393, 450]
+        for i in range(3) {
+            if inde(m, 1004, bt[i], 100, 52) {
+                if booster_valgt == i { booster_valgt = -1 }
+                else if booster[i] > 0 { booster_valgt = i }
+                return nil
+            }
+        }
+        # ALARMO MEGA HUG
+        if inde(m, 577, 495, 313, 120) and hug >= 1.0 {
+            mega_hug()
+            return nil
+        }
+        let i = felt_ved(m[0], m[1])
+        if booster_valgt >= 0 {
+            if i >= 0 { brug_booster(i) } else { booster_valgt = -1 }
+            return nil
+        }
+        træk_start = i
+        if i < 0 { valgt = -1 }
+    }
+    if tilstand != "klar" { return nil }
+    if træk_start >= 0 and mouse_down() {
+        let sx = fx(træk_start)
+        let sy = fy(træk_start)
+        let ddx = m[0] - sx
+        let ddy = m[1] - sy
+        if abs(ddx) > CW * 0.55 or abs(ddy) > CH * 0.55 {
+            let mål = træk_start
+            if abs(ddx) > abs(ddy) {
+                if ddx > 0 and træk_start % NX < NX - 1 { mål = træk_start + 1 }
+                if ddx < 0 and træk_start % NX > 0 { mål = træk_start - 1 }
+            } else {
+                if ddy > 0 and træk_start < NX * (NY - 1) { mål = træk_start + NX }
+                if ddy < 0 and træk_start >= NX { mål = træk_start - NX }
+            }
+            if mål != træk_start { prøv_byt(træk_start, mål) }
+            træk_start = -1
+            valgt = -1
+        }
+    }
+    if træk_start >= 0 and not mouse_down() {
+        let i = træk_start
+        træk_start = -1
+        if valgt >= 0 and nabo(valgt, i) {
+            prøv_byt(valgt, i)
+            valgt = -1
+        } else if valgt == i {
+            valgt = -1
+        } else {
+            valgt = i
+        }
+    }
+}
+
+# ═════════════════════════════ LØKKEN ════════════════════════════════
+let skud = env("JJ_SKUD", "")
+let scene = env("JJ_SCENE", "")
+let auto = env("JJ_AUTO", "") != ""
+let skud_tid = 0.0
+if scene == "kort" { skærm = "kort" }
+else if scene.starts_with("intro") {
+    intro = int(scene.replace("intro", ""))
+    skærm = "intro"
+}
+else if scene == "start" { skærm = "start" }
+else if scene != "" {
+    start_bane(int(scene))
+    if env("JJ_HUG", "") != "" {
+        hug = 1.0
+        for i in range(NN) { dy[i] = 0.0 }
+        tilstand = "klar"
+        mega_hug()
+    }
+    if env("JJ_TEST_SPECIAL", "") != "" {
+        # nederste række: 1 1 1 2 1 + 1 over 2'eren → bytte giver fem på stribe (hvirvel)
+        let r = (NY - 1) * NX
+        felt[r] = 1
+        felt[r + 1] = 1
+        felt[r + 2] = 1
+        felt[r + 3] = 2
+        felt[r + 4] = 1
+        felt[r + 5] = 3
+        felt[(NY - 2) * NX + 3] = 1
+        for i in range(NN) { dy[i] = 0.0 }
+        tilstand = "klar"
+        prøv_byt((NY - 2) * NX + 3, r + 3)
+    }
+}
+while frame() {
+    let dt = min(0.05, delta())
+    tid += dt
+    if besked_t > 0 { besked_t -= dt }
+    if pressed("m") { lyd_til = not lyd_til }
+    if pressed("f") {
+        fuld = not fuld
+        fullscreen(fuld)
+    }
+    if skærm == "start" {
+        tegn_start()
+        if pressed("esc") { exit 0 }
+    } else if skærm == "intro" {
+        tegn_intro()
+    } else if skærm == "kort" {
+        tegn_kort()
+        if pressed("esc") { skærm = "start" }
+    } else {
+        if pressed("l") { skærm = "kort" }
+        if pressed("p") or pressed("esc") { pause = not pause }
+        if pressed("r") { start_bane(nr) }
+        if not pause and tilstand != "slut" { input_spil() }
+        if auto and tilstand == "klar" and not pause {
+            let t = find_træk()
+            if t != nil { prøv_byt(t[0], t[1]) }
+        }
+        if not pause { opdater(dt) }
+        clear("#1a0a34")
+        tegn_bræt()
+        tegn_ramme()
+        tegn_gnister(dt)
+        if tilstand == "slut" { tegn_slut() }
+        if pause { tegn_pause() }
+    }
+    if skud != "" {
+        skud_tid += dt
+        if skud_tid > float(env("JJ_SKUD_T", "2.5")) {
+            screenshot(skud)
+            exit 0
+        }
+    }
+}

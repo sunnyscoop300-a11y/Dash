@@ -1,0 +1,79 @@
+# katcha/bus.Dash — I/O-registrene og hukommelsesbussen
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── I/O og bussen ─────────────────────────
+
+fn size_mask(n) {
+    if n == 1 { return 0xff }
+    if n == 2 { return 0xffff }
+    return 0xffffffff
+}
+
+fn mrd(b, o, n) {
+    if n == 4 { return rd32(b, o) }
+    if n == 2 { return rd16(b, o) }
+    return rd8(b, o)
+}
+
+fn mwr(b, o, n, v) {
+    if n == 4 { wr32(b, o, v) }
+    else if n == 2 { wr16(b, o, v) }
+    else { wr8(b, o, v) }
+}
+
+fn io_rd(o, n) {
+    if o == 0x70 { return i_stat }
+    if o == 0x74 { return i_mask }
+    if o == 0x810 { return gpu_read() }
+    if o == 0x824 { return mdec_status() }
+    if o == 0x820 { return mdec_out_word() }
+    if o == 0x814 { return gpu_stat() }
+    if o >= 0x800 and o < 0x804 { return cd_rd(o - 0x800) }
+    if o >= 0x40 and o < 0x50 { return joy_rd(o - 0x40) & size_mask(n) }
+    if o >= 0x100 and o < 0x130 { return timer_rd(o - 0x100) }
+    if o == 0xdae { return rd16(IO, 0xdaa) & 0x3f }        # SPUSTAT følger SPUCNT
+    if o == 0xf4 { return rd32(IO, 0xf4) }
+    return mrd(IO, o, n)
+}
+
+fn io_wr(o, n, v) {
+    v = v & size_mask(n)
+    if o == 0x70 { i_stat = i_stat & v }
+    else if o == 0x74 { i_mask = v & 0x7ff }
+    else if o == 0x810 { gp0(v) }
+    else if (o == 0x820 or o == 0x824) and n == 4 { mdec_wr(o, v) }
+    else if o == 0x814 { gp1(v) }
+    else if o >= 0x800 and o < 0x804 { cd_wr(o - 0x800, v & 255) }
+    else if o >= 0x40 and o < 0x50 { joy_wr(o - 0x40, v) }
+    else if o >= 0x100 and o < 0x130 { timer_wr(o - 0x100, v) }
+    else if o >= 0x80 and o < 0x100 and n == 4 { dma_wr(o, v) }
+    else if o == 0x1041 { post = v & 15 }
+    else if o >= 0xc00 and o < 0xe00 {
+        if o != 0xd9c and o != 0xd9e { mwr(IO, o, n, v) }
+        spu_wr(o, n, v)
+    }
+    else { mwr(IO, o, n, v) }
+}
+
+fn rd(a, n) {
+    let p = a & 0x1fffffff
+    if p < 0x800000 { return mrd(RAM, p & 0x1fffff, n) }
+    if p >= 0x1fc00000 and p < 0x1fc80000 { return mrd(BIOS, p - 0x1fc00000, n) }
+    if p >= 0x1f800000 and p < 0x1f800400 { return mrd(SPAD, p - 0x1f800000, n) }
+    if p >= 0x1f801000 and p < 0x1f803000 { return io_rd(p - 0x1f801000, n) }
+    if p == 0x1ffe0130 { return cache_ctrl }
+    if p >= 0x1f000000 and p < 0x1f800000 { return size_mask(n) }    # ingen udvidelse
+    return 0
+}
+
+fn wr(a, n, v) {
+    let p = a & 0x1fffffff
+    if p == 0x1ffe0130 {
+        cache_ctrl = v
+        return
+    }
+    if (sr & 0x10000) != 0 { return }     # cachen er isoleret: skrivninger forsvinder
+    if p < 0x800000 { mwr(RAM, p & 0x1fffff, n, v) }
+    else if p >= 0x1f800000 and p < 0x1f800400 { mwr(SPAD, p - 0x1f800000, n, v) }
+    else if p >= 0x1f801000 and p < 0x1f803000 { io_wr(p - 0x1f801000, n, v) }
+}

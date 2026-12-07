@@ -178,8 +178,10 @@ fn exec_for(f: *s_for, e: *env) (flow | failed) = {
 		case let n: i64 => yield n;
 		case => return die(f.line, "'parallel' skal have et heltal ≥ 1");
 		};
-		if (n < 1) return die(f.line, "'parallel' skal have et heltal ≥ 1");
-		return run_parallel(f, e, items, n: size);
+		if (n < 0) return die(f.line, "'parallel' skal have et heltal ≥ 1");
+		// 0 (splash): én løber pr. CPU-kerne
+		const nn: size = if (n == 0) kerner() else n: size;
+		return run_parallel(f, e, items, nn);
 	};
 };
 

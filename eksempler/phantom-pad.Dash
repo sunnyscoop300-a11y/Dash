@@ -1,0 +1,493 @@
+#!/usr/bin/env dsh
+# phantom-pad.Dash — PHANTOM PAD 🎮: par din PS5-controller (DualSense) med PC'en over Bluetooth (JJGui)
+# bob-navn: PHANTOM PAD
+# bob-kategori: program
+# bob-farve: #e0142b
+# bob-om: Par din PS5-controller med PC'en over Bluetooth: find den, par, forbind, se batteriet og test alle knapper og pinde. Rødt og sort, med fart på.
+#
+#   dsh eksempler/phantom-pad.Dash
+#
+# 1. Hold PS + Create (den lille knap til venstre for touchpladen) inde, til lyset blinker hurtigt.
+# 2. Tryk FIND CONTROLLER.
+# 3. Tryk PAR ved "DualSense Wireless Controller". Næste gang forbinder den bare, når du trykker PS.
+# Til højre kan du teste knapper, pinde og triggere, og se batteriet.
+#
+# Kræver bluez (bluetoothctl) og en kørende bluetooth-tjeneste:
+#   Arch:   sudo pacman -S bluez bluez-utils && sudo systemctl enable --now bluetooth
+#   Debian: sudo apt install bluez && sudo systemctl enable --now bluetooth
+
+let HJEM = env("HOME", ".")
+let DATA = "{HJEM}/.local/share/phantom-pad"
+mkdir -p $DATA
+let HJÆLP = env("PP_BT", "")
+for h in ["{HJEM}/Dash/eksempler/phantom-pad/bt.Dash", "{HJEM}/dash/eksempler/phantom-pad/bt.Dash",
+          "eksempler/phantom-pad/bt.Dash", "phantom-pad/bt.Dash"] {
+    if HJÆLP == "" and exists(h) { HJÆLP = h }
+}
+
+let W = 960
+let H = 620
+let RØD = "#e0142b"
+let RØD_M = "#9a0c1c"
+let SORT = "#0d0d0f"
+let MØRK = "#1a1215"
+let KORT = "#241a1d"
+let HVID = "#f4f4f4"
+let DÆMP = "#a08c90"
+let GRØN = "#4fe07a"
+let GUL = "#ffd23a"
+
+window("PHANTOM PAD", W, H)
+
+# ── tilstand ─────────────────────────────────────────────────────────
+let adapter = "?"
+let enheder = []           # [{"mac","navn","parret","forbundet","stoler","batteri","ikon"}]
+let fejl_besked = ""
+let besked = "Hold PS + Create inde, til lyset blinker - tryk så FIND CONTROLLER."
+let besked_farve = DÆMP
+let job = nil
+let job_hvad = ""
+let job_mac = ""
+let job_start = 0.0
+let status_job = nil
+let status_t = 0.0
+let SVAR = "{DATA}/svar.txt"
+let STATUS = "{DATA}/status.txt"
+let SCAN_SEK = 15
+let tid = 0.0
+
+fn sig(farve, s) {
+    besked = s
+    besked_farve = farve
+}
+
+fn inde(x, y, w, h) {
+    let m = mouse()
+    return m[0] >= x and m[0] < x + w and m[1] >= y and m[1] < y + h
+}
+
+fn klip(s, maxw) {
+    if text_width(s, 1) <= maxw { return s }
+    let r = ""
+    for c in s.chars {
+        if text_width(r + c + "...", 1) > maxw { return r + "..." }
+        r += c
+    }
+    return r
+}
+
+fn er_controller(e) {
+    let n = e.navn.lower()
+    return n.contains("controller") or n.contains("dualsense") or n.contains("dualshock") or e.ikon.contains("input-gaming")
+}
+
+# ── baggrundsjob ─────────────────────────────────────────────────────
+fn start(argv) {
+    if HJÆLP == "" {
+        sig(RØD, "Kan ikke finde phantom-pad/bt.Dash")
+        return nil
+    }
+    let cmd = ["dsh", HJÆLP] + argv
+    return &($cmd < /dev/null > /dev/null 2> /dev/null)
+}
+
+fn handling(hvad, mac, tekst) {
+    if job != nil and running(job) { return nil }
+    rm -f $SVAR
+    job_hvad = hvad
+    job_mac = mac
+    job_start = tid
+    if hvad == "scan" { job = start(["scan", "{SCAN_SEK}", SVAR]) }
+    else if hvad == "tænd" { job = start(["tænd", SVAR]) }
+    else { job = start([hvad, mac, SVAR]) }
+    sig(GUL, tekst)
+}
+
+fn læs_status(fil) {
+    if not exists(fil) { return false }
+    let ls = read(fil).lines()
+    if ls.len == 0 { return false }
+    if ls[0].starts_with("ERR") {
+        fejl_besked = ls[0].replace("ERR ", "")
+        adapter = "ingen"
+        enheder = []
+        return true
+    }
+    fejl_besked = ""
+    let ud = []
+    for l in ls {
+        let f = l.split("\t")
+        if f[0] == "adapter" and f.len > 1 { adapter = f[1] }
+        if f[0] == "enhed" and f.len >= 8 {
+            ud.push({"mac": f[1], "navn": f[2], "parret": f[3] == "yes", "forbundet": f[4] == "yes",
+                     "stoler": f[5] == "yes", "batteri": f[6], "ikon": f[7]})
+        }
+    }
+    # controllere først, derefter forbundne, derefter resten
+    let sorteret = []
+    for e in ud { if er_controller(e) { sorteret.push(e) } }
+    for e in ud { if not er_controller(e) and e.forbundet { sorteret.push(e) } }
+    for e in ud { if not er_controller(e) and not e.forbundet { sorteret.push(e) } }
+    enheder = sorteret
+    return true
+}
+
+fn opdater_job(dt) {
+    if job != nil and not running(job) {
+        job = nil
+        if exists(SVAR) {
+            let l = read(SVAR).lines()
+            if l.len > 0 {
+                if job_hvad == "scan" or job_hvad == "tænd" {
+                    læs_status(SVAR)
+                    let n = 0
+                    for e in enheder { if er_controller(e) { n += 1 } }
+                    if fejl_besked != "" { sig(RØD, fejl_besked) }
+                    else if job_hvad == "tænd" { sig(GRØN, "Bluetooth er tændt.") }
+                    else if n == 0 { sig(GUL, "Ingen controller fundet - blinker lyset hurtigt? Hold PS + Create inde og prøv igen.") }
+                    else { sig(GRØN, "Fundet! Tryk PAR ved controlleren.") }
+                } else if l[0].starts_with("OK") {
+                    let t = l[0].replace("OK ", "")
+                    if job_hvad == "par" { sig(GRØN, "Parret og forbundet! Næste gang skal du bare trykke PS.") }
+                    else { sig(GRØN, "Controlleren er {t}.") }
+                } else {
+                    sig(RØD, l[0].replace("ERR ", ""))
+                }
+            }
+        }
+        status_t = 0.2
+    }
+    # status hvert 3. sekund, når der ikke sker andet
+    status_t -= dt
+    if status_job != nil and not running(status_job) {
+        status_job = nil
+        if job == nil { læs_status(STATUS) }
+    }
+    if status_t <= 0 and job == nil and status_job == nil {
+        status_t = 3.0
+        rm -f $STATUS
+        status_job = start(["status", STATUS])
+    }
+}
+
+# controllerens batteri direkte fra Linux' hid-playstation (virker også over USB)
+let bat_t = 0.0
+let bat_tekst = ""
+fn opdater_batteri(dt) {
+    bat_t -= dt
+    if bat_t > 0 { return nil }
+    bat_t = 5.0
+    bat_tekst = ""
+    for d in glob("/sys/class/power_supply/ps-controller-battery-*") {
+        if exists("{d}/capacity") {
+            let c = read("{d}/capacity").trim()
+            let s = ""
+            if exists("{d}/status") { s = read("{d}/status").trim() }
+            bat_tekst = "{c}%"
+            if s == "Charging" { bat_tekst = bat_tekst + " (lader)" }
+            if s == "Full" { bat_tekst = bat_tekst + " (fuld)" }
+        }
+    }
+}
+
+# ── tegning ──────────────────────────────────────────────────────────
+# skrå knap, som i en hurtig rød/sort menu
+fn knap(x, y, w, h, s, hoved, fri) {
+    let over = fri and inde(x, y, w, h)
+    let bg = SORT
+    let c = HVID
+    if hoved {
+        bg = RØD
+        if over { bg = "#ff2a42" }
+    } else if over { bg = "#3a1218" }
+    if not fri {
+        bg = "#2a2224"
+        c = "#6a5a5e"
+    }
+    polygon([[x + 8, y], [x + w, y], [x + w - 8, y + h], [x, y + h]], bg)
+    if not hoved and fri {
+        line(x + 8, y, x + w, y, RØD)
+        line(x, y + h, x + w - 8, y + h, RØD)
+    }
+    text(x + (w - text_width(s, 1)) / 2, y + (h - 16) / 2, s, c, 1)
+    return over and clicked()
+}
+
+fn chip(x, y, s, bg, c) {
+    let w = text_width(s, 1) + 12
+    rect(x, y, w, 18, bg)
+    text(x + 6, y + 1, s, c, 1)
+    return w + 6
+}
+
+fn tegn_top() {
+    rect(0, 0, W, 84, SORT)
+    # skrå røde flager bag titlen
+    polygon([[10, 14], [430, 6], [410, 70], [24, 78]], RØD)
+    polygon([[30, 22], [418, 16], [402, 62], [40, 68]], SORT)
+    text(52, 24, "PHANTOM PAD", HVID, 3)
+    text(452, 22, "PS5-controller -> PC via Bluetooth", HVID, 1)
+    let a = "Bluetooth: ?"
+    let ac = DÆMP
+    if adapter == "tændt" {
+        a = "Bluetooth: TÆNDT"
+        ac = GRØN
+    } else if adapter == "slukket" {
+        a = "Bluetooth: SLUKKET"
+        ac = GUL
+    } else if adapter == "ingen" {
+        a = "Bluetooth: INGEN"
+        ac = RØD
+    }
+    text(452, 46, a, ac, 1)
+    # skrå striber i højre hjørne
+    let k = 0
+    while k < 6 {
+        let x = W - 190 + k * 30
+        polygon([[x, 0], [x + 14, 0], [x - 16, 84], [x - 30, 84]], RØD_M)
+        k += 1
+    }
+    rect(0, 84, W, 4, RØD)
+}
+
+fn tegn_venstre() {
+    let x = 20
+    let y = 104
+    let bw = 450
+    # trin
+    rect(x, y, bw, 92, KORT)
+    rect(x, y, 4, 92, RØD)
+    text(x + 16, y + 10, "1  Hold PS + Create inde, til lyset blinker hurtigt", HVID, 1)
+    text(x + 16, y + 34, "2  Tryk FIND CONTROLLER", HVID, 1)
+    text(x + 16, y + 58, "3  Tryk PAR ved DualSense Wireless Controller", HVID, 1)
+    y += 106
+    let fri = job == nil
+    let sl = "FIND CONTROLLER"
+    if job_hvad == "scan" and job != nil {
+        let rest = max(0, SCAN_SEK + 3 - int(tid - job_start))
+        sl = "LEDER ... {rest}"
+    }
+    if knap(x, y, 230, 38, sl, true, fri and adapter != "ingen") { handling("scan", "", "Leder efter controllere i {SCAN_SEK} sekunder ...") }
+    if adapter == "slukket" {
+        if knap(x + 244, y, 140, 38, "TÆND BT", false, fri) { handling("tænd", "", "Tænder Bluetooth ...") }
+    }
+    y += 54
+    # enhederne
+    text(x, y, "ENHEDER", RØD, 1)
+    y += 22
+    if fejl_besked != "" {
+        rect(x, y, bw, 70, KORT)
+        let ord = fejl_besked.split(" - ")
+        let i = 0
+        for o in ord {
+            if i < 3 { text(x + 12, y + 10 + i * 18, klip(o, bw - 24), RØD, 1) }
+            i += 1
+        }
+        return nil
+    }
+    if enheder.len == 0 {
+        text(x + 4, y + 6, "Ingen kendte enheder endnu.", DÆMP, 1)
+        return nil
+    }
+    let vist = 0
+    for e in enheder {
+        if vist >= 6 { break }
+        let ctrl = er_controller(e)
+        let bg = KORT
+        if e.forbundet { bg = "#2c1418" }
+        rect(x, y, bw, 52, bg)
+        if ctrl { rect(x, y, 4, 52, RØD) }
+        let nc = HVID
+        if not ctrl { nc = DÆMP }
+        text(x + 14, y + 6, klip(e.navn, 260), nc, 1)
+        let cx = x + 14
+        if e.forbundet { cx += chip(cx, y + 28, "FORBUNDET", GRØN, SORT) }
+        else if e.parret { cx += chip(cx, y + 28, "PARRET", "#3a3a40", HVID) }
+        if e.batteri != "" { cx += chip(cx, y + 28, "{e.batteri}%", GUL, SORT) }
+        if not e.forbundet and not e.parret { text(cx, y + 29, e.mac, "#6a5a5e", 1) }
+        # knapper
+        let kx = x + bw - 100
+        if e.forbundet {
+            if knap(kx - 96, y + 10, 90, 30, "AFBRYD", false, fri) { handling("afbryd", e.mac, "Afbryder {e.navn} ...") }
+            if knap(kx, y + 10, 90, 30, "GLEM", false, fri) { handling("glem", e.mac, "Glemmer {e.navn} ...") }
+        } else if e.parret {
+            if knap(kx - 96, y + 10, 90, 30, "FORBIND", true, fri) { handling("forbind", e.mac, "Forbinder - tryk PS på controlleren ...") }
+            if knap(kx, y + 10, 90, 30, "GLEM", false, fri) { handling("glem", e.mac, "Glemmer {e.navn} ...") }
+        } else {
+            if knap(kx, y + 10, 90, 30, "PAR", ctrl, fri) { handling("par", e.mac, "Parrer {e.navn} - lad lyset blinke ...") }
+        }
+        y += 58
+        vist += 1
+    }
+}
+
+fn akse01(a) { return max(0.0, min(1.0, (pad_axis(a) + 32767) / 65534.0)) }
+
+fn knap_cirkel(cx, cy, r, nede, tegn) {
+    let bg = "#2a2224"
+    if nede { bg = RØD }
+    circle(cx, cy, r, bg)
+    let c = HVID
+    if tegn == "trekant" {
+        polygon([[cx, cy - 7], [cx + 7, cy + 5], [cx - 7, cy + 5]], c)
+        polygon([[cx, cy - 3], [cx + 3, cy + 2], [cx - 3, cy + 2]], bg)
+    }
+    if tegn == "cirkel" {
+        circle(cx, cy, 7, c)
+        circle(cx, cy, 5, bg)
+    }
+    if tegn == "kryds" {
+        line(cx - 6, cy - 6, cx + 6, cy + 6, c)
+        line(cx - 6, cy + 6, cx + 6, cy - 6, c)
+        line(cx - 5, cy - 6, cx + 7, cy + 6, c)
+        line(cx - 5, cy + 6, cx + 7, cy - 6, c)
+    }
+    if tegn == "firkant" {
+        outline(cx - 6, cy - 6, 12, 12, c)
+        outline(cx - 5, cy - 5, 10, 10, c)
+    }
+}
+
+fn pind(cx, cy, ax, ay, nede) {
+    circle(cx, cy, 30, "#120c0e")
+    let dx = int(pad_axis(ax) * 18 / 32767)
+    let dy = int(pad_axis(ay) * 18 / 32767)
+    let c = "#3a3034"
+    if nede { c = RØD }
+    circle(cx + dx, cy + dy, 16, c)
+    circle(cx + dx, cy + dy, 10, "#4a3e42")
+}
+
+fn tegn_test() {
+    let x = 490
+    let y = 104
+    let w = 450
+    rect(x, y, w, 420, KORT)
+    rect(x, y, w, 4, RØD)
+    text(x + 16, y + 14, "TEST", RØD, 2)
+    let pn = pad_name()
+    if pn == "" {
+        text(x + 16, y + 48, "Ingen controller tilsluttet endnu.", DÆMP, 1)
+    } else {
+        text(x + 16, y + 48, klip(pn, w - 32), HVID, 1)
+    }
+    if bat_tekst != "" { text(x + w - 16 - text_width("Batteri {bat_tekst}", 1), y + 18, "Batteri {bat_tekst}", GUL, 1) }
+    let aktiv = pn != ""
+    # controlleren: krop og håndtag
+    let cx = x + w / 2
+    let cy = y + 230
+    let krop = "#e8e4e6"
+    let sort = "#16100f"
+    circle(cx - 120, cy + 40, 58, krop)
+    circle(cx + 120, cy + 40, 58, krop)
+    round_rect(cx - 170, cy - 70, 340, 130, 46, krop)
+    round_rect(cx - 150, cy - 50, 300, 100, 36, sort)
+    # touchplade
+    round_rect(cx - 64, cy - 72, 128, 56, 10, "#d8d2d4")
+    # L1/R1 og L2/R2 (triggere fylder op, når man trykker)
+    let l2 = 0.0
+    let r2 = 0.0
+    if aktiv {
+        l2 = akse01(2)
+        r2 = akse01(5)
+    }
+    rect(cx - 160, cy - 128, 80, 16, "#2a2224")
+    rect(cx - 160, cy - 128, int(80 * l2), 16, RØD)
+    text(cx - 134, cy - 128, "L2", HVID, 1)
+    rect(cx + 80, cy - 128, 80, 16, "#2a2224")
+    rect(cx + 80, cy - 128, int(80 * r2), 16, RØD)
+    text(cx + 106, cy - 128, "R2", HVID, 1)
+    let l1 = "#2a2224"
+    let r1 = "#2a2224"
+    if aktiv and pad_button(4) { l1 = RØD }
+    if aktiv and pad_button(5) { r1 = RØD }
+    round_rect(cx - 160, cy - 104, 80, 14, 6, l1)
+    round_rect(cx + 80, cy - 104, 80, 14, 6, r1)
+    # d-pad
+    let hx = 0
+    let hy = 0
+    if aktiv {
+        hx = pad_axis(6)
+        hy = pad_axis(7)
+    }
+    let dx = cx - 110
+    let dy = cy - 18
+    let op = "#3a3034"
+    let ned = "#3a3034"
+    let ve = "#3a3034"
+    let hø = "#3a3034"
+    if hy < -16000 { op = RØD }
+    if hy > 16000 { ned = RØD }
+    if hx < -16000 { ve = RØD }
+    if hx > 16000 { hø = RØD }
+    rect(dx - 8, dy - 28, 16, 20, op)
+    rect(dx - 8, dy + 8, 16, 20, ned)
+    rect(dx - 28, dy - 8, 20, 16, ve)
+    rect(dx + 8, dy - 8, 20, 16, hø)
+    # symbolknapperne
+    let fx = cx + 110
+    let fy = cy - 18
+    knap_cirkel(fx, fy - 26, 12, aktiv and pad_button(2), "trekant")
+    knap_cirkel(fx + 26, fy, 12, aktiv and pad_button(1), "cirkel")
+    knap_cirkel(fx, fy + 26, 12, aktiv and pad_button(0), "kryds")
+    knap_cirkel(fx - 26, fy, 12, aktiv and pad_button(3), "firkant")
+    # Create / Options / PS
+    let cr = "#3a3034"
+    let op2 = "#3a3034"
+    let ps = "#3a3034"
+    if aktiv and pad_button(8) { cr = RØD }
+    if aktiv and pad_button(9) { op2 = RØD }
+    if aktiv and pad_button(10) { ps = RØD }
+    round_rect(cx - 82, cy - 64, 12, 22, 5, cr)
+    round_rect(cx + 70, cy - 64, 12, 22, 5, op2)
+    circle(cx, cy + 20, 10, ps)
+    # pindene
+    if aktiv {
+        pind(cx - 56, cy + 30, 0, 1, pad_button(11))
+        pind(cx + 56, cy + 30, 3, 4, pad_button(12))
+    } else {
+        circle(cx - 56, cy + 30, 30, "#120c0e")
+        circle(cx + 56, cy + 30, 30, "#120c0e")
+    }
+    if not aktiv {
+        let s = "Forbind controlleren for at teste den"
+        text(cx - text_width(s, 1) / 2, y + 392, s, DÆMP, 1)
+    } else {
+        let s = "Tryk på knapperne - de lyser rødt"
+        text(cx - text_width(s, 1) / 2, y + 392, s, DÆMP, 1)
+    }
+}
+
+fn tegn_bund() {
+    rect(0, H - 40, W, 40, SORT)
+    rect(0, H - 40, W, 2, RØD)
+    text(20, H - 28, klip(besked, W - 40), besked_farve, 1)
+}
+
+# ── start ────────────────────────────────────────────────────────────
+if HJÆLP == "" { sig(RØD, "Kan ikke finde phantom-pad/bt.Dash ved siden af programmet") }
+let skud = env("PP_SKUD", "")
+
+while frame() {
+    let dt = delta()
+    tid += dt
+    if pressed("esc") { break }
+    opdater_job(dt)
+    opdater_batteri(dt)
+    clear(MØRK)
+    # svage røde streger i baggrunden
+    let k = 0
+    while k < 8 {
+        let lx = (k * 157 + int(tid * 40)) % (W + 300) - 150
+        line(lx, H, lx + 260, 88, "#e0142b14")
+        k += 1
+    }
+    tegn_top()
+    tegn_venstre()
+    tegn_test()
+    tegn_bund()
+    if skud != "" and tid > 2.0 {
+        screenshot(skud)
+        break
+    }
+}

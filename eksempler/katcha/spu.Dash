@@ -1,0 +1,293 @@
+# katcha/spu.Dash — SPU'en: 24 ADPCM-stemmer, ADSR og mix
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── SPU: lydchippen ─────────────────────────
+# 512 KB lyd-RAM, 24 stemmer med Sonys ADPCM (16-byte blokke à 28 samples),
+# ADSR-kurver og volumen. Mixes til 44100 Hz stereo sammen med CD-lyden.
+# (Reverb, støj og pitch-modulation kommer senere.)
+
+let SRAM = bytes(0x80000)
+let VS = bytes(24 * 64)      # stemme-tilstand, se vs_* nedenfor
+let DEC = bytes(24 * 30 * 2) # afkodede samples pr. stemme (28 + 2 fra forrige blok)
+let spu_taddr = 0            # overførselsadressen (bytes)
+let spu_endx = 0
+let MIX = bytes(1024 * 4)    # dette billedes lyd: 16-bit stereo
+let mix_n = 0
+let CDRING = bytes(16384 * 4) # CD-lyd, der venter på at blive mixet
+let cdr_w = 0
+let cdr_r = 0
+let ADPCM_F0 = [0, 60, 115, 98, 122]
+let ADPCM_F1 = [0, 0, -52, -55, -60]
+
+# felter i VS (i32 hver): 0 adresse · 1 gentag-adresse · 2 tæller (12 bit brøk)
+# 3 fase (0 fra, 1 attack, 2 decay, 3 sustain, 4 release) · 4 kurve 0..7fff
+# 5 kurve-ventetid · 6 s1 · 7 s2 · 8 blokkens flag
+fn vs(v, f) {
+    return s32(rd32(VS, v * 64 + f * 4))
+}
+
+fn vs_set(v, f, x) {
+    wr32(VS, v * 64 + f * 4, u32(x))
+}
+
+fn vreg(v, r) {
+    return rd16(IO, 0xc00 + v * 16 + r)
+}
+
+# Afkod blokken på stemmens adresse til DEC (gemmer de 2 sidste fra før).
+fn adpcm_block(v) {
+    let a = vs(v, 0) & 0x7fff0
+    let hd = rd8(SRAM, a)
+    let flag = rd8(SRAM, a + 1)
+    let shift = hd & 15
+    if shift > 12 { shift = 9 }
+    let f = (hd >> 4) & 7
+    if f > 4 { f = 4 }
+    let f0 = ADPCM_F0[f]
+    let f1 = ADPCM_F1[f]
+    let s1 = vs(v, 6)
+    let s2 = vs(v, 7)
+    let d = v * 60
+    wr16(DEC, d, rd16(DEC, d + 56))      # de to sidste fra forrige blok
+    wr16(DEC, d + 2, rd16(DEC, d + 58))
+    let i = 0
+    while i < 28 {
+        let b = rd8(SRAM, a + 2 + (i >> 1))
+        let n = (b >> ((i & 1) * 4)) & 15
+        let x = s16(n << 12) >> shift
+        x = x + ((s1 * f0 + s2 * f1 + 32) >> 6)
+        if x > 32767 { x = 32767 }
+        if x < -32768 { x = -32768 }
+        s2 = s1
+        s1 = x
+        wr16(DEC, d + 4 + i * 2, x)
+        i += 1
+    }
+    vs_set(v, 6, s1)
+    vs_set(v, 7, s2)
+    vs_set(v, 8, flag)
+    if (flag & 4) != 0 { vs_set(v, 1, a) }   # sløjfens start
+}
+
+fn key_on(v) {
+    let a = vreg(v, 6) * 8
+    vs_set(v, 0, a)
+    vs_set(v, 1, a)
+    vs_set(v, 2, 0)
+    vs_set(v, 3, 1)
+    vs_set(v, 4, 0)
+    vs_set(v, 5, 0)
+    vs_set(v, 6, 0)
+    vs_set(v, 7, 0)
+    fill_bytes(DEC, v * 60, 60, 0)
+    spu_endx = spu_endx & ~(1 << v)
+    adpcm_block(v)
+}
+
+# ADSR efter psx-spx: hver fase har et skift (0..31), et skridt (±4..8) og
+# kan være eksponentiel. env_params sætter de fire for en fase.
+let e_shift = 0
+let e_step = 0
+let e_exp = false
+let e_ned = false
+
+fn env_params(ph, lo, hi) {
+    if ph == 1 {
+        e_shift = (lo >> 10) & 31
+        e_step = 7 - ((lo >> 8) & 3)
+        e_exp = (lo & 0x8000) != 0
+        e_ned = false
+    } else if ph == 2 {
+        e_shift = ((lo >> 4) & 15) * 4
+        e_step = -8
+        e_exp = true
+        e_ned = true
+    } else if ph == 3 {
+        e_ned = (hi & 0x4000) != 0
+        e_shift = (hi >> 8) & 31
+        e_step = 7 - ((hi >> 6) & 3)
+        if e_ned { e_step = -8 + ((hi >> 6) & 3) }
+        e_exp = (hi & 0x8000) != 0
+    } else {
+        e_shift = (hi & 31) * 4
+        e_step = -8
+        e_exp = (hi & 0x20) != 0
+        e_ned = true
+    }
+}
+
+# Volumen-register: fast tilstand (bit 15 = 0) er et 15-bit tal × 2.
+fn vol(r) {
+    if (r & 0x8000) != 0 { return 0x7fff }   # sweep: fuld (forenklet)
+    return s16((r & 0x7fff) << 1)
+}
+
+# n samples (44100 Hz) for alle stemmer + CD-lyd → MIX
+fn spu_mix(n) {
+    n = imin(n, 1024)
+    fill_bytes(MIX, 0, n * 4, 0)
+    let spucnt = rd16(IO, 0xdaa)
+    let mvl = vol(rd16(IO, 0xd80))
+    let mvr = vol(rd16(IO, 0xd82))
+    if (spucnt & 0x8000) != 0 {
+        let v = 0
+        while v < 24 {
+            let ph = vs(v, 3)
+            if ph != 0 {
+                let vl = vol(vreg(v, 0))
+                let vr = vol(vreg(v, 2))
+                let pitch = imin(vreg(v, 4), 0x4000)
+                let lo = vreg(v, 8)
+                let hi = vreg(v, 10)
+                let sus = ((lo & 15) + 1) * 0x800
+                let cnt = vs(v, 2)
+                let lvl = vs(v, 4)
+                let w = vs(v, 5)
+                env_params(ph, lo, hi)
+                let d = v * 60
+                let i = 0
+                while i < n and ph != 0 {
+                    # kurven (ADSR)
+                    if w > 0 {
+                        w -= 1
+                    } else {
+                        let cyc = 1 << imax(0, e_shift - 11)
+                        let st = e_step << imax(0, 11 - e_shift)
+                        if e_exp and not e_ned and lvl > 0x6000 { cyc = cyc * 4 }
+                        if e_exp and e_ned { st = (st * lvl) >> 15 }
+                        w = cyc - 1
+                        lvl = imax(0, imin(0x7fff, lvl + st))
+                        let ny = ph
+                        if ph == 1 and lvl >= 0x7fff { ny = 2 }
+                        if ph == 2 and lvl <= sus { ny = 3 }
+                        if ph == 4 and lvl <= 0 { ny = 0 }
+                        if ny != ph {
+                            ph = ny
+                            w = 0
+                            if ph != 0 { env_params(ph, lo, hi) }
+                        }
+                    }
+                    # sample: lineært mellem forrige og nuværende
+                    let k = cnt >> 12
+                    let a = s16(rd16(DEC, d + 2 + k * 2))
+                    let b = s16(rd16(DEC, d + 4 + k * 2))
+                    let x = a + (((b - a) * (cnt & 0xfff)) >> 12)
+                    x = (x * lvl) >> 15
+                    let o = i * 4
+                    wr16(MIX, o, imax(-32768, imin(32767, s16(rd16(MIX, o)) + ((x * vl) >> 15))))
+                    wr16(MIX, o + 2, imax(-32768, imin(32767, s16(rd16(MIX, o + 2)) + ((x * vr) >> 15))))
+                    cnt += pitch
+                    if (cnt >> 12) >= 28 {
+                        cnt -= 28 << 12
+                        let fl = vs(v, 8)
+                        if (fl & 1) != 0 {
+                            spu_endx = spu_endx | (1 << v)
+                            if (fl & 2) != 0 {
+                                vs_set(v, 0, vs(v, 1))
+                            } else {
+                                ph = 0
+                                lvl = 0
+                            }
+                        } else {
+                            vs_set(v, 0, (vs(v, 0) + 16) & 0x7ffff)
+                        }
+                        if ph != 0 { adpcm_block(v) }
+                    }
+                    i += 1
+                }
+                vs_set(v, 2, cnt)
+                vs_set(v, 3, ph)
+                vs_set(v, 4, lvl)
+                vs_set(v, 5, w)
+            }
+            wr16(IO, 0xc0c + v * 16, vs(v, 4))   # aktuel kurve, spil læser den
+            v += 1
+        }
+        # hovedvolumen
+        let i = 0
+        while i < n {
+            let o = i * 4
+            wr16(MIX, o, (s16(rd16(MIX, o)) * mvl) >> 15)
+            wr16(MIX, o + 2, (s16(rd16(MIX, o + 2)) * mvr) >> 15)
+            i += 1
+        }
+    }
+    # CD-lyden (CD-volumen; 0 = ikke sat, så fuld styrke)
+    let cvl = rd16(IO, 0xdb0)
+    let cvr = rd16(IO, 0xdb2)
+    if cvl == 0 and cvr == 0 {
+        cvl = 0x7fff
+        cvr = 0x7fff
+    }
+    let i = 0
+    while i < n and cdr_r != cdr_w {
+        let o = i * 4
+        let ro = (cdr_r & 16383) * 4
+        let l = (s16(rd16(CDRING, ro)) * cvl) >> 15
+        let r = (s16(rd16(CDRING, ro + 2)) * cvr) >> 15
+        wr16(MIX, o, imax(-32768, imin(32767, s16(rd16(MIX, o)) + l)))
+        wr16(MIX, o + 2, imax(-32768, imin(32767, s16(rd16(MIX, o + 2)) + r)))
+        cdr_r += 1
+        i += 1
+    }
+    wr16(IO, 0xd9c, spu_endx & 0xffff)
+    wr16(IO, 0xd9e, spu_endx >> 16)
+    mix_n = n
+}
+
+# CD-sektor (588 stereo-frames) ind i ringen
+fn cd_audio_push(buf, off) {
+    if cdr_w - cdr_r > 16384 - 588 { return }       # ringen er fuld: drop
+    let i = 0
+    while i < 588 {
+        wr32(CDRING, (cdr_w & 16383) * 4, rd32(buf, off + i * 4))
+        cdr_w += 1
+        i += 1
+    }
+}
+
+# Skrivninger til SPU'ens registre (efter at de er gemt i IO)
+fn spu_wr(o, n, v) {
+    if o == 0xd88 or o == 0xd8a {
+        let bits = rd16(IO, 0xd88) | rd16(IO, 0xd8a) << 16
+        if n == 2 and o == 0xd88 { bits = v }
+        if n == 2 and o == 0xd8a { bits = v << 16 }
+        let k = 0
+        while k < 24 {
+            if (bits & (1 << k)) != 0 { key_on(k) }
+            k += 1
+        }
+    } else if o == 0xd8c or o == 0xd8e {
+        let bits = rd16(IO, 0xd8c) | rd16(IO, 0xd8e) << 16
+        if n == 2 and o == 0xd8c { bits = v }
+        if n == 2 and o == 0xd8e { bits = v << 16 }
+        let k = 0
+        while k < 24 {
+            if (bits & (1 << k)) != 0 and vs(k, 3) != 0 {
+                vs_set(k, 3, 4)
+                vs_set(k, 5, 0)
+            }
+            k += 1
+        }
+    } else if o == 0xda6 {
+        spu_taddr = (v & 0xffff) * 8
+    } else if o == 0xda8 {
+        wr16(SRAM, spu_taddr & 0x7fffe, v & 0xffff)
+        spu_taddr = (spu_taddr + 2) & 0x7ffff
+        if n == 4 {
+            wr16(SRAM, spu_taddr & 0x7fffe, (v >> 16) & 0xffff)
+            spu_taddr = (spu_taddr + 2) & 0x7ffff
+        }
+    }
+}
+
+fn spu_dma_in(w) {
+    wr32(SRAM, spu_taddr & 0x7fffc, w)
+    spu_taddr = (spu_taddr + 4) & 0x7ffff
+}
+
+fn spu_dma_out() {
+    let w = rd32(SRAM, spu_taddr & 0x7fffc)
+    spu_taddr = (spu_taddr + 4) & 0x7ffff
+    return w
+}

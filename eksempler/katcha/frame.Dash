@@ -1,0 +1,60 @@
+# katcha/frame.Dash — Én frame: CPU, timere, lyd og VBlank
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── en frame ─────────────────────────
+
+let CYC_FRAME = 564480     # 33,8688 MHz / 60 (NTSC)
+let CPI = 2                # cykler pr. instruktion, cirka
+
+# PAL (Europa): 50 billeder i sekundet og flere cyklusser pr. billede
+fn is_pal() {
+    return (dmode & 8) != 0
+}
+
+fn run_frame() {
+    let done = 0
+    let cyc_frame = CYC_FRAME
+    if is_pal() { cyc_frame = 677376 }        # 33,8688 MHz / 50
+    while done < cyc_frame and not stopped {
+        let k = 0
+        while k < 64 and not stopped {
+            step()
+            k += 1
+        }
+        tick(64 * CPI)
+        done += 64 * CPI
+    }
+    if trace_on {
+        parr.err("     rækkefølge i ét billede ({trace_n} kommandoer, uden e2/3c/34/3e):{trace}")
+        parr.err("     kæde (adresse:ord:første-kommando):{chain}")
+        trace_on = false
+        trace_done = true
+    }
+    if log_on and not trace_done and steps > 100000000 { trace_on = true }
+    spu_mix(cyc_frame // 768)   # 768 CPU-cyklusser pr. sample (44100 Hz)
+    irq(0)                 # VBlank
+    odd = odd ^ 1
+    if cheats_on { apply_cheats() }
+}
+
+fn dump_regs() {
+    let out = ""
+    let i = 1
+    while i < 32 {
+        out = out + "r{i}={rg(i):08x} "
+        if i % 8 == 7 {
+            print(out)
+            out = ""
+        }
+        i += 1
+    }
+    print(out + "hi={hi:08x} lo={lo:08x} sr={sr:08x} cause={cause:08x} epc={epc:08x}")
+    print("pc={pc:08x} skridt={steps} xa={xa_sektorer} cdring={cdr_w}")
+}
+
+fn load_raw(path) {
+    raw_mode = true
+    let h = read_bytes(path)
+    copy_bytes(BIOS, 0, h, 0, imin(bytes_len(h), 0x80000))
+    free_bytes(h)
+}

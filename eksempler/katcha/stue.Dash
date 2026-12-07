@@ -1,0 +1,189 @@
+# katcha/stue.Dash — Katchas stue: brugerfladen
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── Katchas stue ─────────────────────────
+
+let LILLA = "#a24fe0"
+let NEON = "#c77dff"
+let SØLV = "#c9c9d6"
+let MØRK = "#120a1a"
+let PANEL = "#1a1024"
+
+fn skull(x, y, s, farve) {
+    circle(x, y, s, farve)
+    rect(x - s * 6 // 10, y + s * 6 // 10, s * 12 // 10, s * 6 // 10, farve)
+    circle(x - s * 4 // 10, y, s * 3 // 10, MØRK)
+    circle(x + s * 4 // 10, y, s * 3 // 10, MØRK)
+    rect(x - s // 10, y + s * 3 // 10, s // 5, s // 4, MØRK)
+}
+
+fn bolt(x, y, s, farve) {
+    polygon([[x + s * 6 // 10, y], [x, y + s * 11 // 10], [x + s * 4 // 10, y + s * 11 // 10],
+        [x + s * 2 // 10, y + s * 2], [x + s, y + s * 8 // 10], [x + s * 6 // 10, y + s * 8 // 10],
+        [x + s, y]], farve)
+}
+
+fn screen(sx, sy, sw, sh, vram_view) {
+    rect(sx, sy, sw, sh, "#000000")
+    if vram_view {
+        blit(VRAM, 0, 2048, 1024, 512, 15, sx, sy, sw, sh // 2 + sh // 4)
+        text(sx + 8, sy + sh - 24, "VRAM 1024×512", NEON, 1)
+        return
+    }
+    if disp_off { return }
+    let fmt = 15
+    if (dmode & 0x10) != 0 { fmt = 24 }
+    blit(VRAM, vaddr(disp_x, disp_y), 2048, disp_w(), disp_h(), fmt, sx, sy, sw, sh)
+}
+
+fn panel(x, y, w, h, titel) {
+    round_rect(x, y, w, h, 10, PANEL)
+    outline(x, y, w, h, "#3a2050")
+    text(x + 14, y + 10, titel, NEON, 1)
+}
+
+fn tty_box(x, y, w, h) {
+    panel(x, y, w, h, "BIOS-TTY")
+    let ls = (tty + tty_line).lines()
+    let maks = (h - 36) // 16
+    let i = imax(ls.len - maks, 0)
+    let yy = y + 30
+    while i < ls.len {
+        text(x + 14, yy, parr.fmt(ls[i], "." + str((w - 28) // 8)), SØLV, 1)
+        yy += 16
+        i += 1
+    }
+}
+
+# Kun spillet: PS1-billedet i 4:3 midt i vinduet (fuld skærm og F9)
+fn ui_spil(paused, vram_view) {
+    clear("#000000")
+    screen(140, 0, 920, 690, vram_view)
+    if paused { text(160, 20, "PAUSE", NEON, 3) }
+}
+
+fn ui(bios_navn, paused, vram_view, mips, fps) {
+    clear("#0b0710")
+    text(28, 14, "KATCHA", LILLA, 5)
+    text(282, 26, "HERKULES, ICH BRAUCHE CHEATCODES!!", SØLV, 2)
+    text(282, 62, "PlayStation-emulator i ren Dash · bygget af Violet", "#7d6a8f", 1)
+    bolt(1120, 12, 48, NEON)
+    skull(1068, 50, 22, "#3d2c4a")
+
+    round_rect(20, 100, 688, 528, 12, "#2a1638")
+    outline(20, 100, 688, 528, LILLA)
+    screen(44, 124, 640, 480, vram_view)
+    if paused { text(56, 136, "PAUSE", NEON, 3) }
+
+    let px = 728
+    panel(px, 100, 452, 168, "STATUS")
+    text(px + 14, 128, "BIOS   {bios_navn}", SØLV, 1)
+    text(px + 14, 146, "PC     {pc:08x}   POST {post:x}", SØLV, 1)
+    text(px + 14, 164, "SR     {sr:08x}   CAUSE {cause:08x}", SØLV, 1)
+    let tv = "NTSC 60 Hz"
+    if is_pal() { tv = "PAL 50 Hz" }
+    text(px + 14, 182, "GPU    {disp_w()}x{disp_h()} @ {disp_x},{disp_y} · {tv}", SØLV, 1)
+    let pn = pad_name()
+    if pn == "" { pn = "ingen (tastatur)" }
+    text(px + 14, 200, "Pad    {parr.fmt(pn, ".36")}", SØLV, 1)
+    text(px + 14, 218, "Fart   {mips:.1} MIPS · {fps} fps", SØLV, 1)
+    let skive = "ingen"
+    if disc_path != "" { skive = disc_path.name }
+    if exe_path != "" { skive = exe_path.name }
+    text(px + 14, 236, "Spil   {parr.fmt(skive, ".26")} · CD ×{cd_fart}", SØLV, 1)
+
+    tty_box(px, 280, 452, 176)
+
+    panel(px, 468, 452, 160, "GAMESHARK-KODEBOG")
+    let tilstand = "TIL"
+    if not cheats_on { tilstand = "FRA" }
+    text(px + 300, 478, "{cheat_n} koder · {tilstand}", SØLV, 1)
+    if cheat_n == 0 {
+        text(px + 14, 502, "Ingen koder endnu. Skriv dem i", "#7d6a8f", 1)
+        text(px + 14, 520, "~/.katcha/cheats.txt  (fx 800A1234 0063)", "#7d6a8f", 1)
+    }
+    let yy = 502
+    for navn in cheat_names {
+        if yy < 610 {
+            skull(px + 22, yy + 8, 6, LILLA)
+            text(px + 36, yy, parr.fmt(navn, ".50"), SØLV, 1)
+            yy += 18
+        }
+    }
+
+    text(24, 644, "Piletaster d-pad · Z kryds  X cirkel  A firkant  S trekant · Q W E R = L1 R1 L2 R2 · Enter Start · Backspace Select", "#7d6a8f", 1)
+    text(24, 664, "P pause · N ét skridt · V VRAM · C snydekoder · M gem billede · End nulstil · F8 CD-fart · F9 kun spillet · F10 størrelse · F11 fuld skærm", "#7d6a8f", 1)
+}
+
+# Controller (DualSense/DualShock over Bluetooth eller USB): knap-numre fra
+# Linux' hid-playstation: 0 kryds 1 cirkel 2 trekant 3 firkant 4 L1 5 R1
+# 6 L2 7 R2 8 Create 9 Options 10 PS · akse 0/1 venstre pind, 6/7 d-pad.
+# Xbox-controllere har trekant og firkant byttet om (3 Y, 2 X).
+let pad_xbox = false
+
+fn pad_btn(n) {
+    if pad_xbox and n == 2 { return pad_button(3) }
+    if pad_xbox and n == 3 { return pad_button(2) }
+    return pad_button(n)
+}
+
+fn read_pad() {
+    let p = 0xffff
+    if pad_name() != "" {
+        let dx = pad_axis(6)
+        let dy = pad_axis(7)
+        let sx = pad_axis(0)
+        let sy = pad_axis(1)
+        if pad_btn(8) { p = p & ~0x0001 }
+        if pad_btn(9) { p = p & ~0x0008 }
+        if dy < -16000 or sy < -20000 { p = p & ~0x0010 }
+        if dx > 16000 or sx > 20000 { p = p & ~0x0020 }
+        if dy > 16000 or sy > 20000 { p = p & ~0x0040 }
+        if dx < -16000 or sx < -20000 { p = p & ~0x0080 }
+        if pad_btn(6) { p = p & ~0x0100 }
+        if pad_btn(7) { p = p & ~0x0200 }
+        if pad_btn(4) { p = p & ~0x0400 }
+        if pad_btn(5) { p = p & ~0x0800 }
+        if pad_btn(2) { p = p & ~0x1000 }
+        if pad_btn(1) { p = p & ~0x2000 }
+        if pad_btn(0) { p = p & ~0x4000 }
+        if pad_btn(3) { p = p & ~0x8000 }
+    }
+    if key("backspace") { p = p & ~0x0001 }
+    if key("enter") { p = p & ~0x0008 }
+    if key("up") { p = p & ~0x0010 }
+    if key("right") { p = p & ~0x0020 }
+    if key("down") { p = p & ~0x0040 }
+    if key("left") { p = p & ~0x0080 }
+    if key("e") { p = p & ~0x0100 }
+    if key("r") { p = p & ~0x0200 }
+    if key("q") { p = p & ~0x0400 }
+    if key("w") { p = p & ~0x0800 }
+    if key("s") { p = p & ~0x1000 }
+    if key("x") { p = p & ~0x2000 }
+    if key("z") { p = p & ~0x4000 }
+    if key("a") { p = p & ~0x8000 }
+    return p
+}
+
+fn reset_all() {
+    fill_bytes(RAM, 0, 0x200000, 0)
+    fill_bytes(R, 0, 128, 0)
+    fill_bytes(IO, 0, 0x2000, 0)
+    pc = 0xbfc00000
+    next_pc = 0xbfc00004
+    sr = 0
+    cause = 0
+    i_stat = 0
+    i_mask = 0
+    ld_r = 0
+    pend_r = 0
+    slot = false
+    steps = 0
+    tty = ""
+    tty_line = ""
+    gpu_reset()
+    if exe_path != "" or (disc_path != "" and fast_boot) { exe_wait = true }
+    cd_reading = false
+    cd_motor = false
+}

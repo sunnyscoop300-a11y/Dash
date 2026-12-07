@@ -1,0 +1,356 @@
+#!/usr/bin/env violet-run
+# katcha.Dash — KATCHA: "Herkules, ich brauche Cheatcodes!!" 💜💀
+# En PlayStation 1-emulator skrevet i ren Dash, med JJGui. (JJGui)
+# bob-navn: KATCHA
+# bob-kategori: spil
+# bob-farve: #a24fe0
+# bob-om: Katchas PS1-emulator i ren Dash: R3000A-CPU, GTE, GPU, SPU-lyd, CD- og XA-lyd, MDEC-film, CD-drev, PS5-controller og GameShark-snydekoder fra Katchas kodebog.
+#
+#   violet run eksempler/katcha.Dash                 # finder selv BIOS'en
+#   violet run eksempler/katcha.Dash scph1001.bin    # en bestemt BIOS
+#   violet run eksempler/katcha.Dash bios.bin spil.exe   # PS-EXE (homebrew)
+#   violet run eksempler/katcha.Dash ~/.katcha/spil/PENGUINS.cue   # en skive (.cue/.bin/.iso)
+#   … --fuld-boot   lad BIOS'en selv starte skiven (med logo) i stedet for hurtig boot
+#   … --log         skriv BIOS-TTY, CD-kommandoer og status i terminalen
+#
+# Byg den med Violet — i dsh kører den, men alt for langsomt til et spil.
+#
+# BIOS: læg dit eget dump fra din egen PS1 i ~/.katcha/bios/ (fx scph1001.bin).
+# Spil: læg .cue/.bin, .iso eller .exe i ~/.katcha/spil/ — så viser Katcha en
+# spilliste ved start. Skiver starter med hurtig boot (--fuld-boot: med BIOS-logo).
+# Snydekoder: ~/.katcha/cheats.txt i GameShark-format:
+#   # Uendelig liv
+#   800A1234 0063
+#
+# Taster:  piletaster = d-pad   Z ✕   X ○   A □   S △   Q L1  W R1  E L2  R R2
+#          Enter = Start   Backspace = Select
+#          P pause · N ét skridt (på pause) · V VRAM · C snydekoder til/fra · End nulstil
+#          M gem et billede af vinduet (~/katcha-1.png, -2 …)
+#          F8 CD-fart ×1/×2/×4/×8 · F9 kun spillet · F10 vindue lille/mellem/stor
+#          F11 fuld skærm
+# Controller: PS5 DualSense / PS4 over Bluetooth eller USB (også Xbox) virker
+#          af sig selv: knapperne som på en PS1, d-pad eller venstre pind,
+#          Create = Select, Options = Start, PS-knappen = pause.
+#
+# Test uden BIOS (bruges af testene):
+#   dsh katcha.Dash --test prog.bin [skridt] [disk.cue] [--hurtig]
+#                                                kør rå MIPS-kode som BIOS, skriv registrene
+#   dsh katcha.Dash --skærm prog.bin ud.png      kør og gem skærmen som PNG
+
+sprint "katcha/kerne"
+sprint "katcha/gpu"
+sprint "katcha/cd"
+sprint "katcha/joypad"
+sprint "katcha/timere"
+sprint "katcha/spu"
+sprint "katcha/xa"
+sprint "katcha/mdec"
+sprint "katcha/dma"
+sprint "katcha/bus"
+sprint "katcha/gte"
+sprint "katcha/cpu"
+sprint "katcha/exe"
+sprint "katcha/kodebog"
+sprint "katcha/frame"
+sprint "katcha/stue"
+
+# ───────────────────────── argumenter ─────────────────────────
+# .exe → program · .cue/.iso → skive · .bin: skive, hvis den starter med
+# CD-sync-mønstret (00 ff ff … ff 00), ellers en BIOS
+
+let bios_path = ""
+
+fn is_disc_bin(a) {
+    if not exists(a) { return false }
+    if read_into(CD_RAW, 0, a, 0, 12) != 12 { return false }
+    return rd32(CD_RAW, 0) == 0xffffff00 and rd32(CD_RAW, 4) == 0xffffffff and rd32(CD_RAW, 8) == 0x00ffffff
+}
+
+fn open_arg(a) {
+    let l = a.lower()
+    if l.ends_with(".exe") {
+        if not exists(a) {
+            parr.err("💀 KATCHA: kan ikke finde", a)
+            exit 1
+        }
+        exe_path = a
+        exe_wait = true
+    } else if l.ends_with(".cue") or l.ends_with(".iso") or (l.ends_with(".bin") and is_disc_bin(a)) {
+        if not exists(a) {
+            parr.err("💀 KATCHA: kan ikke finde", a)
+            exit 1
+        }
+        if disc_open(a) {
+            if fast_boot and exe_path == "" { exe_wait = true }
+        } else {
+            parr.err("💀 KATCHA: kan ikke læse skiven", a)
+            exit 1
+        }
+    } else if a == "--fuld-boot" {
+        fast_boot = false
+    } else if a == "--log" {
+        log_on = true
+    } else {
+        bios_path = a
+    }
+}
+
+# ───────────────────────── testtilstand (uden vindue) ─────────────────────────
+
+if args.len >= 2 and args[0] == "--test" {
+    load_raw(args[1])
+    let max = 1000000
+    for a in args {
+        if a == "--hurtig" { fast_boot = true }
+    }
+    let k = 2
+    while k < args.len {
+        if args[k].lower().ends_with(".cue") or args[k].lower().ends_with(".iso") or args[k].lower().ends_with(".bin") {
+            open_arg(args[k])
+        } else if args[k] != "--hurtig" {
+            max = int(args[k])
+        }
+        k += 1
+    }
+    # som i spillet: frames med timere og VBlank, til BREAK eller max skridt
+    while not stopped and steps < max { run_frame() }
+    dump_regs()
+    exit 0
+}
+
+# ───────────────────────── start ─────────────────────────
+
+let skærm_png = ""
+fast_boot = true
+for a in args {
+    if a == "--fuld-boot" { fast_boot = false }
+}
+let i = 0
+while i < args.len {
+    let a = args[i]
+    if a == "--skærm" and i + 2 < args.len {
+        load_raw(args[i + 1])
+        skærm_png = args[i + 2]
+        i += 2
+    } else {
+        open_arg(a)
+    }
+    i += 1
+}
+if bios_path == "" and not raw_mode {
+    let fundet = glob("~/.katcha/bios/*")
+    if fundet.len > 0 { bios_path = fundet[0] }
+}
+let have_bios = raw_mode
+if bios_path != "" and not raw_mode {
+    if exists(bios_path) {
+        let h = read_bytes(bios_path)
+        copy_bytes(BIOS, 0, h, 0, imin(bytes_len(h), 0x80000))
+        free_bytes(h)
+        have_bios = true
+    }
+}
+load_cheats("~/.katcha/cheats.txt")
+
+window("KATCHA - Herkules, ich brauche Cheatcodes!!", 1200, 690)
+
+if skærm_png != "" {
+    # testtilstand: kør rå kode, tegn skærmen og gem den
+    while not stopped and steps < 5000000 { step() }
+    frame()
+    ui("rå kode", false, false, 0.0, 0)
+    frame()
+    screenshot(skærm_png)
+    dump_regs()
+    exit 0
+}
+
+# Spillisten: ~/.katcha/spil/ (.cue, .iso, .exe og skive-.bin), når intet spil er givet.
+let spil = []
+if disc_path == "" and exe_path == "" {
+    for f in glob("~/.katcha/spil/*") {
+        let l = f.lower()
+        if l.ends_with(".cue") or l.ends_with(".iso") or l.ends_with(".exe") { spil.push(f) }
+        else if l.ends_with(".bin") and is_disc_bin(f) and not exists(f.dir + "/" + f.stem + ".cue") { spil.push(f) }
+    }
+}
+let menu = spil.len > 0 and have_bios
+let valgt = 0
+let menu_før = false
+let kryds_før = true
+
+fn spil_menu(liste, valgt) {
+    rect(44, 124, 640, 480, "#0b0710")
+    text(76, 150, "KATCHAS SPIL", NEON, 3)
+    text(76, 204, "~/.katcha/spil/", "#7d6a8f", 1)
+    let i = 0
+    let y = 236
+    for f in liste {
+        if y < 560 {
+            if i == valgt {
+                round_rect(68, y - 6, 592, 28, 6, "#3a2050")
+                skull(88, y + 8, 7, NEON)
+            }
+            text(108, y, parr.fmt(f.name, ".60"), SØLV, 1)
+            y += 32
+        }
+        i += 1
+    }
+    text(76, 570, "Op/ned vælg · Enter start · Backspace kun BIOS", "#7d6a8f", 1)
+}
+
+let navn = "mangler!"
+if have_bios { navn = bios_path.name }
+let paused = false
+let fuld = false
+let kun_spil = false
+let størrelse = 0
+let ps_før = false
+let skud = 0
+let vram_view = false
+let mips = 0.0
+let fps = 0
+let frames = 0
+let t_last = now()
+let t_start = now()
+let t_frame = now()
+let s_last = 0
+while frame() {
+    if key("esc") { break }
+    if pressed("p") { paused = not paused }
+    if pressed("v") { vram_view = not vram_view }
+    if pressed("c") { cheats_on = not cheats_on }
+    if pressed("end") { reset_all() }
+    if pressed("f11") {
+        fuld = not fuld
+        if fullscreen(fuld) {
+            kun_spil = fuld
+        } else {
+            fuld = false
+            tty = tty + "KATCHA: fuld skærm kræver SDL2-udgaven af dsh\n"
+        }
+    }
+    if pressed("f10") and not fuld {
+        størrelse = (størrelse + 1) % 3
+        let gange = [1.0, 1.3, 1.6][størrelse]
+        window_size(int(1200 * gange), int(690 * gange))
+    }
+    if pressed("f9") { kun_spil = not kun_spil }
+    if pressed("f8") {
+        cd_fart = cd_fart * 2
+        if cd_fart > 8 { cd_fart = 1 }
+        tty = tty + "KATCHA: CD-fart ×{cd_fart}\n"
+    }
+    let ps_nu = pad_button(10)
+    if ps_nu and not ps_før { paused = not paused }       # PS-knappen = pause
+    ps_før = ps_nu
+    pad_xbox = pad_name().lower().contains("xbox") or pad_name().lower().contains("x-box")
+    if pressed("m") {
+        skud += 1
+        let fil = "~/katcha-{skud}.png"
+        screenshot(fil)
+        tty = tty + "KATCHA: gemte " + fil + "\n"
+    }
+    if menu {
+        let ned = pad_axis(7) > 16000 or pad_axis(1) > 20000
+        let op = pad_axis(7) < -16000 or pad_axis(1) < -20000
+        if pressed("down") or (ned and not menu_før) { valgt = (valgt + 1) % spil.len }
+        if pressed("up") or (op and not menu_før) { valgt = (valgt + spil.len - 1) % spil.len }
+        menu_før = ned or op
+        let kryds = pad_btn(0)
+        if pressed("enter") or (kryds and not kryds_før) {
+            if log_on { parr.err("SPIL " + spil[valgt]) }
+            open_arg(spil[valgt])
+            if disc_path != "" and fast_boot { exe_wait = true }
+            menu = false
+        }
+        if pressed("backspace") { menu = false }
+        kryds_før = kryds
+    }
+    pad = read_pad()
+    if have_bios and not paused and not menu { run_frame() }
+    # PAL: frame() holder højst 60 i sekundet; 50 kræver lidt ekstra pause
+    if is_pal() {
+        let brugt = now() - t_frame
+        if brugt < 0.02 { sleep(0.02 - brugt) }
+    }
+    t_frame = now()
+    if mix_n > 0 {
+        if not paused { stream_pcm(MIX, 0, mix_n) }
+        mix_n = 0
+    }
+    if have_bios and paused and pressed("n") { step() }
+    frames += 1
+    let t = now()
+    if t - t_last >= 1.0 {
+        mips = float(steps - s_last) / (t - t_last) / 1000000.0
+        fps = frames
+        frames = 0
+        if log_on {
+            let vis = "til"
+            if disp_off { vis = "fra" }
+            let h = ""
+            let k = 0
+            while k < 256 {
+                let n = rd32(GHIST, k * 4)
+                if n > 0 { h = h + " {k:02x}×{n}" }
+                k += 1
+            }
+            let vram_px = 0
+            let yy = 0
+            while yy < 512 {
+                let xx = 0
+                while xx < 1024 {
+                    if rd16(VRAM, vaddr(xx, yy)) != 0 { vram_px += 1 }
+                    xx += 4
+                }
+                yy += 4
+            }
+            # det viste billede: ikke-sorte pixels og den lyseste farve
+            let vis_px = 0
+            let lysest = 0
+            let yy2 = 0
+            while yy2 < disp_h() {
+                let xx2 = 0
+                while xx2 < disp_w() {
+                    let c = rd16(VRAM, vaddr(disp_x + xx2, disp_y + yy2)) & 0x7fff
+                    if c != 0 { vis_px += 1 }
+                    let l = (c & 31) + ((c >> 5) & 31) + ((c >> 10) & 31)
+                    if l > lysest { lysest = l }
+                    xx2 += 2
+                }
+                yy2 += 2
+            }
+            parr.err("     skærmbillede ikke-sort {vis_px}/{disp_w() * disp_h() // 4}  lysest {lysest}/93")
+            let gh = ""
+            let g = 0
+            while g < 64 {
+                let n = rd32(GTEH, g * 4)
+                if n > 0 { gh = gh + " {g:02x}×{n}" }
+                g += 1
+            }
+            fill_bytes(GTEH, 0, 256, 0)
+            parr.err("     afbrydelser vblank {rd32(IRQH, 0)} gpu {rd32(IRQH, 4)} cd {rd32(IRQH, 8)} dma {rd32(IRQH, 12)} timer0 {rd32(IRQH, 16)} timer1 {rd32(IRQH, 20)} timer2 {rd32(IRQH, 24)} pad {rd32(IRQH, 28)}  timer2-mode {rd32(TM, 36):x} mål {rd32(TM, 40)}")
+            fill_bytes(IRQH, 0, 44, 0)
+            parr.err("     gte{gh}")
+            parr.err("     lyseste hjørnefarve {st_col}/765 · fill {st_fill} · firkant 28 {st_quad}")
+            st_col = 0
+            parr.err("     gp0{h}")
+            parr.err("     pixels {st_px}  vram ikke-sort {vram_px}/32768  dma {rd32(st_dma, 0)} {rd32(st_dma, 4)} {rd32(st_dma, 8)} {rd32(st_dma, 12)} {rd32(st_dma, 16)} {rd32(st_dma, 20)} {rd32(st_dma, 24)}  område {da_l},{da_t}-{da_r},{da_b} offset {off_x},{off_y}  dmode {dmode:x}")
+            fill_bytes(GHIST, 0, 1024, 0)
+            fill_bytes(st_dma, 0, 28, 0)
+            st_px = 0
+            parr.err("{now() - t_start:.0}s  pc {pc:08x}  post {post:x}  {mips:.1} MIPS  {fps} fps  gpu {disp_w()}x{disp_h()} @ {disp_x},{disp_y} skærm {vis}  irq {i_stat:03x}/{i_mask:03x}  sr {sr:08x}  cd {cd_stat():02x}")
+        }
+        s_last = steps
+        t_last = t
+    }
+    if kun_spil { ui_spil(paused, vram_view) } else { ui(navn, paused, vram_view, mips, fps) }
+    if menu { spil_menu(spil, valgt) }
+    if not have_bios {
+        text(80, 300, "Katcha mangler en BIOS!", NEON, 3)
+        text(80, 360, "Dump BIOS'en fra din egen PS1 og læg den i", SØLV, 1)
+        text(80, 380, "~/.katcha/bios/   (fx scph1001.bin, 512 KB)", SØLV, 1)
+        text(80, 410, "eller giv stien med:  violet run katcha.Dash din-bios.bin", SØLV, 1)
+    }
+}

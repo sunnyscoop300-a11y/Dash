@@ -19,7 +19,14 @@ fn filer(dir: str, endelser: []str, spring: *fn(navn: str) bool) []str = {
 	const it = os::iter(dir)!;
 	defer fs::finish(it);
 	for (const e => fs::next(it)!) {
-		if (!fs::isfile(e.ftype)) continue;
+		// spørg filsystemet direkte (dirent-felterne skifter mellem Hare-versioner)
+		const sti = strings::concat(dir, "/", e.name)!;
+		defer free(sti);
+		const st = match (os::stat(sti)) {
+		case let s: fs::filestat => yield s;
+		case => continue;
+		};
+		if (!fs::isfile(st.mode)) continue;
 		let ok = false;
 		for (const s .. endelser) if (strings::hassuffix(e.name, s)) ok = true;
 		if (ok && !spring(e.name)) append(ud, strings::dup(e.name)!)!;

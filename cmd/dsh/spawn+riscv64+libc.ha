@@ -5,6 +5,7 @@ use errors;
 use io;
 use os::exec;
 use rt;
+use sys;
 use types::c;
 
 // posix_spawn_file_actions_t is 80 bytes on both glibc and musl (x86_64,
@@ -71,4 +72,4 @@ fn spawn(sp: *spawnspec) (exec::process | spawn_err) = {
 	return pid: exec::process;
 };
 
-fn spawn_strerror(e: spawn_err) const str = errors::strerror(errors::errno(e: rt::errno));
+fn spawn_strerror(e: spawn_err) const str = errors::strerror(errors::errno(e: sys::errno));

@@ -49,6 +49,17 @@ let DARK = [
     "d....llllllllllll.",
     ".......dd...dd....",
 ]
+# Månefisken: sølvblå med en gul månesegl på siden (m) — fang den, og natten falder på
+let MÅNEFISK = [
+    "......dddd........",
+    "d....bbbbbbbbbb...",
+    "dd..bbbbbmmmbbbbb.",
+    "ddbbbbbbmmbbbbbobb",
+    "ddbbbbbbmmbbbbbbbb",
+    "dd..llllllmmmllll.",
+    "d....llllllllllll.",
+    ".......dd...dd....",
+]
 let STØVLE = [
     "..dddddd..",
     "..bbbbbb..",
@@ -61,6 +72,243 @@ let STØVLE = [
     "dddddddddddd",
 ]
 
+# Sølvridderen: hvidt pigget hår, blåt øje, sort rustning med røde bånd og guldnitter.
+# Enhjørningen: regnbuefisk med guldhorn. Begge er pixeltegnet i højere opløsning
+# og tegnes med 2-pixel-felter (de andre fisk bruger S = 4).
+let RIDDER = [
+    "...............................ebeeeeb...............................",
+    "...............................egglaageb.............................",
+    "................................beddgaaaee...........................",
+    "..................................edjjgaaaee..eee....................",
+    "..................................egddjglaaae.eaaee..................",
+    "...................................egggjdlaaaeeelaae..eee............",
+    "...................................bggggjjddggjedgaaeeeaae...........",
+    "ebbbb......................eeeeb...eggjggjjeeeeeeddaaaelaaee.........",
+    "baaalbbb.................begglaaeeblljjjjjjeaaaaaaddaaajlaaae........",
+    ".bbjaaaabb.................beddglaaelgjjjjjjeejlllldddaajdgaae.......",
+    "...bjfaaaabe.................edjjjaaeegjjbbbbejjldddddddaaadae.......",
+    "....bdfjaaaab.................eggjjladbbbbkbeeeejdallaaaaaaadee......",
+    ".....bdfdgaaaeb................egggfdggffbikbbaaaaadaaadddaaaaaee....",
+    "......edfgggaakb...........bbbbefgddfffddbiikbbfgljaaaddlagaalaaae...",
+    "......bgffgggakkb........bbkkkiebffbbbbbbbihikbbbfgaadgaaajgaaglaae..",
+    ".......bdfflgglkkbb........bhhhhhbbcfecccbbihhibcfaaddaaajffaaajjaae.",
+    ".......bgjflagghikkb........bbbbbbffecccccbbbbbnbaajlaaafjgffaaeegae.",
+    ".......bgdffaaghhhiibb......bbfbeddeccccccbhhbnbaljaalefgllgflameedae",
+    "........bgdfaaahhhhikb....bbjjfbggfefffffbikibbbbbjjjmbdglalgfaae.eae",
+    ".........bgjfjaaahhhiibbbbffbgbefffeffffbkkibbbhbjllgmbbbbbllgfae..ee",
+    ".........bggjfjggggeeeblefffbjbcecejejfbhkibbcbiblajfggbgpobblfafe...",
+    "..........bggggggggggblgbcccbfbceceffefbhkbefmbibadfgllbaqpobblale...",
+    "...........bbffffffffbddbccccebceccbbfcbhbcmffbibabgglllbqrpmlljlle..",
+    "..........blllgdjjjjjbfjebcccebbnbbbbbmbbccccccbilbgggllllqqslllaaae.",
+    ".........baaadddjjeeeebffjbccbfbteecebecccccbbbbhcgbggglllllllllffge.",
+    ".........eaadddeeehhhbbbbfjeebfbbbcccebbbbbbbntbhcgbbggggllggggggge..",
+    "........baagddeiiiiib....bbbcbffbcceeeecccccbbbebcennbggggggggggeb...",
+    "........bagddehiihbb........bbbffbcbaaaaeeeecbmmbccbbbggggggggbb.....",
+    ".......baldddeiibb.............bbbbagdddaaldbcffcbccccbgggggbb.......",
+    "......eaadddeiibb................baaallddeebbfjeffbcccebbbbb.........",
+    ".....eaadddgehb.................baalddddehibfffbjjdbcccbbb...........",
+    "...bbladdddehb.................eaadddddehiibbbbjjddbbbb..............",
+    "..baagdddbbbb..................baddgggehkkb...bjddbb.................",
+    "bbddddbbb.....................blglaaeeikeb...bddbb...................",
+    "..bbbb.......................baaaagbekkbb....bbb.....................",
+    "............................baabbbb.bbb..............................",
+    "............................bbb......................................",
+]
+let ENHJØRNING = [
+    "..........................eeeee.........................",
+    ".........................elaaaaeee......................",
+    ".........................elllgaaagee.................ddd",
+    "......................eeeegggllgggaee...............dbbd",
+    "......................mfkkggllggllgaaee..........ddnbbd.",
+    ".....................iffmmmgggllgglggaae........dbbbbd..",
+    "eeee.................ifffkkgmggllllllllaee....dddbabbd..",
+    "elgneee.............ifqfmmmggmeeeellllllllee.dbbabbbd...",
+    "eelggaae...........iffffffmmeeelllllllgggllldbbabbbd....",
+    ".elllggaee.........iqffffmeeollbllllnnlllggldbbbbbd.....",
+    ".elnnnnngae.......iqffffeoodlbbbbllnnnnlllggdbbbbd......",
+    "..ebbbbbbbne......iiqfoobbbdbbbbbbblnnlbnllnndbbbe......",
+    "..ebbhhhhbbne.......oobbbbbbbbbbbbbbllbbhnnnaadddee.....",
+    "...ejjjjjhhbbe.....oobbbbbbbbbbbbbbbhhbbbnnaaaaagge.....",
+    "...mfjjjjjjhbbe.ooojjjjbbbbbbbbbbbbhhhhbbhaacccaaage....",
+    "....iifffjjjhbbopjjjjjjjjhhbhbbbbhhhhhhhbaaacacaaaage...",
+    "......iffffqjhhfjjjjpjjjjjjjjjhbhhhhhhhaaaaacccaaaaae...",
+    "......iffffqfffffffffpjjjppjjjjjhhhhbbhaaaaaaaaaaaaae...",
+    ".....imffffkaggmffffffpjpffpjjjjjjjjjjjaaaaaaaaaaaoo....",
+    "....mmmffkaagggmmiifffffffffpjjjjpjpqqpaaaaaaaaaaaaae...",
+    "...mkfkkaagggee.emmiffffffffffqfiiiiifqikaaaaaaaaaae....",
+    "...mkkaaagggee...eeemmfffffffiikkaafafiikkkaaaaakee.....",
+    "..ekaaaagglle.......ekmfiiffiigkkffkfiikkkkkaakkke......",
+    "..eaggggglle.........ekmmifiiggkkfaafikkkkaaakkke.......",
+    ".egggggllle...........emggiiiggkkafiikkkkkakkkee........",
+    ".eggllllle.............eeegikggaakikkkkkkkkkee..........",
+    "elgllllee............iikkkmiggagmikkkkkkkeee............",
+    "ellllee.............iqfffkkigggmoeeeeeeee...............",
+    "...................iffkkkgeeeeee........................",
+    "...................mkkggge..............................",
+    "...................mgggee...............................",
+    "...................ee...................................",
+]
+
+# Flora: vampyrfisken med lyst hår, røde øjne, flagermusvinger og stuepigeforklæde.
+let VAMPYR = [
+    "........................aaaaa....................................",
+    ".......................fcccwcaaa.................................",
+    ".......................acccccccccda..............................",
+    "........................aaiiiccccwwa................aa...........",
+    "..........................accciicccca............a.abbe..........",
+    "...........................acccciicccp.........ajbabebbaaa.......",
+    "............................accccchicca.......abbbbmeebmbba......",
+    "............................aiihhcccicca....aaaeebbmeeqbebb......",
+    ".aaaaa....................aacccccicchaada..abbbmeebbjjjbebaa.....",
+    ".gggggaaa................accccccccciafdddaabeebbmejdaaaajebea....",
+    ".aakkkgggaa..............ahhcciiicchafffddhbeeebbfdachiihpeqe....",
+    "...rbbbbkggga.............acccccccifddfafdpaejabfdcccccccccqea...",
+    "...afbeeeekgga.............aaahhhchadddfjfaefddajcccccccchccaa...",
+    "....fjbbbeerggk...........abbbahhhaaffddfaafdfdaubccccccccccba...",
+    "....fjbbbbbbegga.......aaaaeebbaaacafjaaaggajfdacciccchbccibcca..",
+    "...adjbbeebbbkgga.....abbeabberfacccafffaaaafffaccccllcibbwcccd..",
+    "...addjbbeeebbggg.....bbjjbbqsdacccadffggaagaaaaciccblcicccicica.",
+    "....dddbbbbbebbgg....aaddjbbbfdfccafffggghaggahccccltncncccnccca.",
+    "....addbbbbbbeekga..abbddfbqefdhccaaaaggahogggaccctbbutehccnccica",
+    "....adddeeeebbbbkgoabbjdddbbbffucccchhoghiiagacchnbaebbbnccechtcc",
+    ".....addjbbbeebbbkddabbfdjeebfdfaahhhhaahihaacccaaaaaaaaelcbiipac",
+    "......addjbbbbeeeqdddaejdjbbqfdddfacccebbbbbaciciqfeeaoabnlbii.ac",
+    ".......aajjjbbbbbjfdjbbjddsbbfddacccchadqmmbbciclbfbboobaubbja.aa",
+    "......addjbbbbbeerffabbjddfjbdfcccccihhtabeeqciclbabbookqbbbea...",
+    ".....addjbbbbeeekkafjbejddjbbbuchihhhhnhiabelchchbbabovvbbbbbb...",
+    "....addjbbbbeeekga.aaaebjfdbencihhhojahhahablcclclbbbbbbbbbbbba..",
+    ".....adjbbeebekga.....qbjfffdnhaaaaffjaffheaacclchbbwwbbbbbbbba..",
+    ".....afjbbbbeekg......eejfffbbbjfjjjfjfdfabeexccnclbbbbbboooba...",
+    "....addjbbbeekgg......aeejffbeejjbbbjjfddfaaeoccennlbbbbbbbba....",
+    "...addjbbbeeegga.......aeesjfqeqabbbbbejffjbejccxqbbbbbbbbba.....",
+    "...addjeeeeegga...........aerajeeaebbbeeeogebeacneeacaeeaa.......",
+    "...ffjbbbeekka............aeeeaaabbbbbeqeggkabejckaibhkga........",
+    ".aadebeeeeoka...............a...abqqqeeekggaeajjahaighokgga......",
+    "aeeeeeeaaaa.....................abbbbeemggaaeeaaaggiklgogga......",
+    ".aaaaaa.........................abbbeemgga..aa.aggkgaaggoa.......",
+    "................................ebebbegaa.......oggga.agga.......",
+    "...............................bbbbaaa...........agg..aggoa......",
+    "...............................aaaa...............ag...ka........",
+    "...................................................a...a.........",
+]
+
+# Hibiskus: lyst bølget hår med hibiskusblomst, perlekæde og vinrøde finner.
+let HIBISKUS = [
+    ".............................bbbbbbbb.............................................",
+    "............................bpppppppkbbb..........................................",
+    ".............................booejgheeppbb........................................",
+    "..............................bbgoekddhkfpjbb.....................................",
+    ".................................boeecdddgeepb....................................",
+    "..................................boeccccddgeebb..................................",
+    "...................................boCdccccddheeb.................................",
+    "...................................beccccddccdheeb...bbb..........................",
+    "...................................bekdcccchdchgeeb.baaagb....gbbbb...............",
+    ".................................bjeeecdddcchddhgebgfbbbpa..ggalllaab.............",
+    "................................booshhhcccddcdhdhoebbnnnbjgqaaaaaaaaag............",
+    "............................ggg...boodddhggggrohdgbbgndnhqalfffjqqkjaab...........",
+    "...........................aaaag...bodddaaaaaasghbnDbndDbnnbaakaafaaqabgbb........",
+    "bppppppbb.................galjqa...boddaafaafagibndsrvdhcDDDbkaafaaaaagaaab.......",
+    "beeeeeeepjbbb.............ag..lag..gdgqaffkkfwgibnnnurvhcDbnbaaaaaaajalqaaab......",
+    ".bbeeddhgeepppbb..........p...gsaagggaafkaaaagivqbDghhrhhbpbfbalaaajfjafaaaab.....",
+    "...beeCddddhgeepbb.............gafaaaafaafffzgbiitbnnchDDbpbzbalaaafffaajljab.....",
+    "....beecccddddgeeph........ggaallallllaafaffmmgibbnndnhbppeaozaaaajjjjjalllaab....",
+    ".....beecccccdddheeg......gffplljfaaaafgvvymxmmmgjgnDnbdboepbalapajqaaawlffjab....",
+    "......becdddccccdheel.....qaggaaaslffrsslkmmkvmmgujhDbgbseooegaafaqaaaaazffjab....",
+    "......beAcccddddccdseb...gq...gapaaasvlafkkmymmskrsjjffusebkbbaaaaqaaaaaabfjaz....",
+    ".......becccccdddhcdgeb...g....govsssafjjflmyBmsfjovssvkkbfflaalakqbbbaaaalfaz....",
+    ".......beecccccccdhdhkeb...g....ggzffsaaaajjjjpakaalksklaaafqaafafaaaawbaabfaab...",
+    "........beChhhhhhccdhheeb.......lkbbbagggafaaaakaaaggaaaffkaaalaqbgaaCqazagfjaz...",
+    "........bgeAcccdddhddhheeb.....bbbebhldddgalllkaagshkssjjaaaakatbbbbbbaCaatffjag..",
+    "..........beeccccddhhdhhejb..bbddseddgdddggaaaaabegglghfafkkfkalkbttwbbbqaabfggab.",
+    "...........beedccccddhdhhbebdddddebddddbeeogbbggsedbkagghpaakaafqbiiqsibbaabfg.aab",
+    "............bbeddddddddhhfpbddddbtbhbgegjoeeeeobjedbkgaaaakjaakaqtiitobbaaabfg.gab",
+    "..............bbhddddhhhheekeeebiiibegggebgeerjbbedbfhhzzlfaalakaabiiuubaaaab...ab",
+    ".............bjdccccddhhheehdddbtitbojjjeseeeeebheldafdzkkaalkajaaawbbbbaaaaqb.gq.",
+    "...........bbfdcccchhdhhdgobdddhbtbhbojjbegeesebdbekbpgzfkaalkaqaaaaaaaaaaaaab.w..",
+    "..........bpedccdhhddhdhogrbhhhhsobddssjbebeebobdbbbobbjljajlkaalaaaaaaaaaaaab....",
+    "..........beccchhhchddgerb..bbhhbggbdbojjeoooeogecddbbbdbjakaalaaqaaaaaahaaab.....",
+    ".........bfecchhcchddheob.....bbnDbehhjgsobsooooobbccddhdbjjaafaaaqaqaaaaaaq......",
+    ".........becdhhcchddhgeb.......bnngobhbosbsrorrrbccdhgdhdhffbaajjaaaaaaaaaq.......",
+    "........beehhcccdddhgeo........bDnnglhhrsbsbqtbbbcdgcdhdjbfabbaafjajqqqqgb........",
+    "........gehdcccchdhdpob........ddnnbfabbbbaaaaabcgccdcdhegfhhdgajfjaqqbbj.........",
+    ".......beeccccchddheeb.........nhnnbgfaaaapfaaabhccdcddebbbddcgaghgahgdbfg........",
+    ".......bedcccchddgpeb..........bbnD..gjfffaaggfbecdcddeehhddcdgaghagcbdcbfb.......",
+    "......beecccdddheeeb............bb..g..ggafg..beedccdlebbbcccggadcbddcddgpb.......",
+    ".....bseccddhjeeobb.................zggaafg...beeccdCeb...bcggagdcbddcb.gp........",
+    "...bbeeddhseeebb.....................gffg.....becccCeb....hhdghddcbddb............",
+    "...jeeeeeesbb.................................becceeb.....bccccdbb................",
+    "...bbbbbb....................................beAdeeb.......bbccbb.................",
+    ".............................................beeeb................................",
+    "............................................beebb.................................",
+    "...........................................bebb...................................",
+]
+# Sarah (fisk): cowboyhat med blå juvel, krøllet hår og blå/guld krop.
+let COWGIRL = [
+    "..............................................................aaaa.....aaa..................",
+    "............................................................aaqqqqaaaaahooaa................",
+    "..................................aaaaaaa..................aobbbbhokaaccbhoka...............",
+    "................................augeeegggtxaa.............ahbccccbboqbacccboraa.............",
+    "...............................akkacbcccceggaa...........ahccccccccbhqqaacahqra.............",
+    "...............................aaaaaeebbbbceeeaa........accccccccccbbhoqhahqqqqa............",
+    "....................................aeeeekbbceeaa..aaaaaaaacccccccccbbhhqqqaooqa............",
+    "....................................aaebbkehbckoaaatkeeeeeevaaccccccbbbbhhadahhqa...........",
+    "....................................aaebbbbkqcchaukccgcecgchegaaccccbbbbbcagbthqa...........",
+    "..................................aaaebqekbbcocaebbkbbbbbcbkcbelacccbbbbckaoakbha...........",
+    "aaaaaa............................aeehbbbcobccaecbbbbbbbbbbbbcqbeaacbaetcaeegabaga..........",
+    "aeggggaaa.........................aakbbaaaaabaaqbbbbbbbbbbbbbbbcbeaaocooekkHweakoa..........",
+    "aaqeegggaaa.......................aakaannnniaakcbbbbbbbbbbbbbbbbcoeaaakacefymxgaoaaaaaa.....",
+    "...abeeeeggtaaaa..............aaa..aaanAaaAiAaobbbbbbccccbbbbbbbbcqecaakaezzyfeocaccbera....",
+    "....aekccceegggaa............akgea..anAaccaAaqcbbbccccccccccccbbbbcbkxaaahkHzobcbaaccboga...",
+    ".....aebbbbcckeggaa..........aeaaaaaaiacbaaaakcbbbcccccccaaaaacccbbbckgaocbegkakegacccbqxa..",
+    ".....aaebbbbbbcoegaa.........aoaoaccaiaboaccaocbbcccaaaaaaacaaaaaaccbcoraaaaaabbooacccccga..",
+    "......aebbbeeebbceeca......aaaqcaaaaaaAahhaaaaocccaaacaccacacccacaaaaccbexaccccccbcccccbqa..",
+    "......aeebeebbebbcqeca....abhcaaannnniaacbhbcaaaaaaccaacacaabcccccacaaaccoecbhhhhhhbbbbhha..",
+    "......aaebebbbbbbbckeaa..achaacanicabhhaaabcakgeekaaaabaccahbcaacaAAcaaaacckgtbohohoohbcga..",
+    ".......aebqeebheeebckka..ahcaaaiiaccaabhbcaaegkaaeekoqbaccbhcaiiaAiabaoqcaaaaokggbcqocbgea..",
+    ".......aehbbbbebbeebckaa.acbacbAiacacaacbbaaghacaakkkaaccahbcniinncahaqGqbacaaacokegggkoa...",
+    ".......aeebbbebbbbebbhoa..acahcanAaAaccaaaakeabcaaccccbbcahaiAaaaaabharlrrqaaAaaaaaaaaaa....",
+    ".......aaeeebebbebebbcoaa..aciaaaiiAaaaaoaakkabaahhhhhbcaahaiiaacaboaaaaatrqahAacaaacca.....",
+    "........aeobbeebbebbbchha..aahaccaaaaffkaffakbaahbcaaaaaacccanacahhacddllxaGahncaaiiaha.....",
+    "........aeeqbcebbbbeebchaa..abbcaaaaCjeajjfackhchcainnnabcahaiicaaatBabbbrltGainnnnabaaaaa..",
+    "........aceebbceebbecbccbaaaaaaaafajBrbjacjfaaacbaiiiiinaabbainaharaaaaaaaadlGaaccaccaakgta.",
+    ".........aoeeebcoebkcbbcccaEsakkapjsjgaakgaajffacAncaaanncbbainahhalaaDDCaaaalrrracaokkeeega",
+    "..........akeobbbcbkkccccasesaqbsajejoageggojjfaaiiaccaainaainaaaoalaCmmaaCaalddlacaaaaaaaga",
+    "...........aaeeobbbcckkhapssjhoasajjecfaeeajjejfaAiaaAaaaiiiiaacahalaammccDaaacddaaccacaaaea",
+    "............aaakkkobccccajjjaeepffFjeajokkgjvCejfaiiciaccaaaacbahhallammboaaacdddaacbcaakka.",
+    "............aacbohbbccccafffaekpffoFkajopfbjjFejjfaAiaabcacaabacbaldddammebcaddddlaacbhbaaa.",
+    "..........aaeeeobbccbkkkafffakopffFfoajjjefjjeeejjfpppahaabachaaoalddddamqeeadddddmdacbooAa.",
+    ".........aaeekbboeeekccccafffahafaaaaafjjFejeqffejkfffahbabhhbaaeaaaddddddddddddddddaaaboaia",
+    "........aaeebbbeqcoocccbbaaaaahaakkeegafekefkfCfkhtkufachbaaaacakakvadGGddddddddddddaccahaia",
+    "........aeebbbecbbecccbba....aahakcwwkbfkffkkffqfffffffaabbappakaBaeadGGdGdddcddddlaacbbhaia",
+    "........aeebbebbbbeebbba.......aaofzHakpfffFkffaaaaaaaaappafkxaeaIaeadddddddddcccdaaAAaaaina",
+    ".......aaeeqhebeebbcbba.........aaoppboaFffffhaagggeeggeaaaafkaceckgaldddddddddddIacAiiinna.",
+    ".......aeebbhebbebbcoaa...........aahohafoxfffaeeaaaaaaakkkoafoaakkaalldddddddddxaaAcaaaaa..",
+    ".......aeebbbeeeebcqaa..............aaabphffooaaaebbbbccaaaaaakhaaafsalldddddllaaccabba.....",
+    "......aaeekbbbccbbkaa..................aaffhfqfaegebbbbccccbaajecfjpfsaalllllaa..accaboa....",
+    "......aaebbbbbbbbkba.....................aaafffaeobbbbbccbboapaeoajIppswaaaaaa....accaha....",
+    "......aeebbbbbbeeaa........................aaaaageebbbbbbbqapfaFohafsjafaaaa......acacoa....",
+    ".....acebbbbbeeeaa............................aaebbbbbhbbkaabtacqIbajsja.........acbboha....",
+    "...aacebbbeeeeaaa.............................agehhekbbbecapcaaaebkaafa.........aahhbaa.....",
+    ".aakeeeeeebaaaa..............................aagehbbbbeecaaaa..aeea.aa..........acoaa.......",
+    "..aaaaaaaaa..................................aeebbbbeeeaa......aka...............aohoa......",
+    "............................................aaeobggeeaaa........a.................aaaa......",
+    "............................................agggeeeaaa......................................",
+    "............................................aaaaaaa.........................................",
+]
+
+# Rubinfisken: en levende ædelsten med slebne facetter (g) — mere værd end guldfisken!
+let RUBIN = [
+    "......ddd.......",
+    "d....dgbbd......",
+    "dd..dgbbbbd.....",
+    "ddddbbgbdbbbd...",
+    "ddbbbbbgdbbbob..",
+    "ddbbbbbdgbbbbbb.",
+    "dd..llllldlllll.",
+    "d....llllllll...",
+    ".......dd.......",
+]
+
 # farver: krop (b), mørk (d), bug (l), øje (o)
 let FARVER = {
     "rød": {"b": "#f0603a", "d": "#b8331f", "l": "#ffb08a", "o": "#101010"},
@@ -71,12 +319,32 @@ let FARVER = {
     "sværd": {"b": "#3d6f9e", "d": "#22405e", "l": "#c8dceb", "o": "#101010", "s": "#dfe6ee"},
     "dark": {"b": "#1a1024", "d": "#8a4cff", "l": "#3a2458", "o": "#ff3cdc", "w": "#f4f0ff"},
     "guld": {"b": "#ffd23a", "d": "#d08a10", "l": "#fff2a0", "o": "#101010"},
+    "ridder": {"a": "#ffffff", "b": "#150f15", "c": "#3f394b", "d": "#b1b1c3", "e": "#272733", "f": "#756f8d", "g": "#cfc9db", "h": "#752d45", "i": "#993957", "j": "#9999b1", "k": "#b74b6f", "l": "#e7e1ed", "m": "#5d576f", "n": "#f9cf63", "o": "#090951", "p": "#091b93", "q": "#0f51c3", "r": "#33a5f3", "s": "#6987db", "t": "#c99f51"},
+    "rubin": {"b": "#e0115f", "d": "#7a0a2e", "l": "#ff7aa8", "g": "#ffd6e6", "o": "#101010"},
+    "hibiskus": {"A": "#d55757", "B": "#8d5793", "C": "#ab4545", "D": "#d51b33", "a": "#ffedc9", "b": "#1b0309", "c": "#bd2763", "d": "#931545", "e": "#ffb13f", "f": "#e7bd7b", "g": "#391b15", "h": "#570927", "i": "#ffffff", "j": "#8d5d2d", "k": "#b17b3f", "l": "#c9995d", "m": "#d59fed", "n": "#f32d45", "o": "#e18d1b", "p": "#ffdb87", "q": "#dbc9ab", "r": "#c96903", "s": "#7b3f0f", "t": "#e1dbdb", "u": "#f9e12d", "v": "#edc309", "w": "#a58d6f", "x": "#a56fb1", "y": "#b787c9", "z": "#5d3f3f"},
+    "cowgirl": {"A": "#930309", "B": "#b16f69", "C": "#6f636f", "D": "#bdc3cf", "E": "#5d8781", "F": "#3f4551", "G": "#f36f57", "H": "#156fc3", "I": "#b19f87", "a": "#0f0303", "b": "#7b2d15", "c": "#511b0f", "d": "#ffcfb1", "e": "#f9a521", "f": "#1b335d", "g": "#ffcf5d", "h": "#a53f1b", "i": "#bd0f15", "j": "#274b81", "k": "#e7810f", "l": "#edb193", "m": "#ffffff", "n": "#e12721", "o": "#bd5d0f", "p": "#151b33", "q": "#d56f2d", "r": "#e7936f", "s": "#3969a5", "t": "#695121", "u": "#936f21", "v": "#bd9951", "w": "#3f99db", "x": "#393921", "y": "#098de7", "z": "#034bb1"},
+    "vampyr": {"a": "#090309", "b": "#f3edf3", "c": "#ffe199", "d": "#4b3957", "e": "#cfc3db", "f": "#33273f", "g": "#c9213f", "h": "#f3b763", "i": "#db994b", "j": "#1b1527", "k": "#751533", "l": "#a56933", "m": "#816f93", "n": "#874b27", "o": "#510921", "p": "#5d573f", "q": "#b1a5bd", "r": "#69636f", "s": "#99939f", "t": "#b17b63", "u": "#dbb7ab", "v": "#f91b2d", "w": "#ffbdc3", "x": "#817551"},
+    "enhjørning": {"a": "#f9f3f9", "b": "#ffa503", "c": "#030303", "d": "#bd4b03", "e": "#81038d", "f": "#03c3ff", "g": "#ff5ded", "h": "#ffff63", "i": "#034bc3", "j": "#69f92d", "k": "#999fff", "l": "#ff1587", "m": "#3315ff", "n": "#ff9993", "o": "#2d1b5d", "p": "#03b15d", "q": "#2dffd5"},
+    "måne": {"b": "#cfd8f0", "d": "#7a88b8", "l": "#f2f4ff", "o": "#101830", "m": "#ffe680"},
+    "big": {"b": "#5a7fb0", "d": "#2c4670", "l": "#c8d8f0", "o": "#ffe680"},
     "støvle": {"b": "#8a5a32", "d": "#5a3518", "l": "#8a5a32", "o": "#101010"},
 }
+
+# BONUS LEVEL (efter BIG FISH): kun de fine fisk svømmer rundt
+let bonus_aktiv = false
+let BONUS_TYPER = ["guld", "guld", "rubin", "sværd", "dark", "ridder", "vampyr", "enhjørning", "hibiskus", "cowgirl", "måne"]
 
 # hvilken fisk der svømmer i hvilken dybde (match med intervaller og en vagt)
 fn fisk_type(dybde) {
     match dybde {
+        _ if bonus_aktiv => { return BONUS_TYPER[random(BONUS_TYPER.len)] }
+        _ if random(28) == 0 => { return "måne" }
+        _ if random(40) == 0 => { return "rubin" }
+        _ if random(30) == 0 => { return "enhjørning" }
+        _ if random(20) == 0 => { return "ridder" }
+        _ if random(24) == 0 => { return "vampyr" }
+        _ if random(26) == 0 => { return "hibiskus" }
+        _ if random(22) == 0 => { return "cowgirl" }
         _ if random(18) == 0 => { return "guld" }
         _ if random(22) == 0 => { return "dark" }
         _ if random(14) == 0 => { return "sværd" }
@@ -98,6 +366,14 @@ fn point(type) {
         "sværd" => { return 75 }
         "dark" => { return 66 }
         "guld" => { return 100 }
+        "rubin" => { return 200 }
+        "ridder" => { return 120 }
+        "enhjørning" => { return 150 }
+        "vampyr" => { return 130 }
+        "hibiskus" => { return 140 }
+        "cowgirl" => { return 110 }
+        "måne" => { return 90 }
+        "big" => { return 300 }
         "støvle" => { return -50 }
         _ => { return 0 }
     }
@@ -108,7 +384,15 @@ fn fart(type) {
         "sværd" => { return 240 }
         "dark" => { return 150 }
         "guld" => { return 190 }
+        "rubin" => { return 230 }
+        "ridder" => { return 170 }
+        "enhjørning" => { return 210 }
+        "vampyr" => { return 180 }
+        "hibiskus" => { return 160 }
+        "cowgirl" => { return 150 }
         "ål" => { return 55 }
+        "måne" => { return 140 }
+        "big" => { return 60 }
         "rød", "blå" => { return 110 }
         _ => { return 70 }
     }
@@ -121,24 +405,53 @@ fn form(type) {
         "ål" => { return ÅL }
         "sværd" => { return SVÆRD }
         "dark" => { return DARK }
+        "rubin" => { return RUBIN }
+        "ridder" => { return RIDDER }
+        "enhjørning" => { return ENHJØRNING }
+        "vampyr" => { return VAMPYR }
+        "hibiskus" => { return HIBISKUS }
+        "cowgirl" => { return COWGIRL }
+        "måne" => { return MÅNEFISK }
+        "big" => { return STOR }
         _ => { return LILLE }
     }
+}
+
+# pixelstørrelsen: de to nye fisk er tegnet finere
+fn skala(type) {
+    if type == "big" { return 10 }
+    if type == "ridder" or type == "enhjørning" or type == "vampyr" or type == "hibiskus" or type == "cowgirl" { return 2 }
+    return S
 }
 
 fn ny_fisk() {
     let y = VAND + 50 + random(BUND - VAND - 110)
     let type = fisk_type(y - VAND - 50)
     let højre = random(2) == 0
-    let f = {"type": type, "y": y, "v": fart(type) + random(40), "højre": højre, "x": 0, "b": form(type)[0].len * S, "h": form(type).len * S}
+    let f = {"type": type, "y": y, "v": fart(type) + random(40), "højre": højre, "x": 0, "b": form(type)[0].len * skala(type), "h": form(type).len * skala(type)}
     if højre { f["x"] = -f["b"] - random(200) } else { f["x"] = W + random(200) }
     return f
 }
 
+# BIG FISH: en kæmpe sølvfisk, der kun kommer i månelyset
+fn ny_big() {
+    let f = {"type": "big", "y": VAND + 120 + random(140), "v": fart("big"), "højre": random(2) == 0, "x": 0, "b": STOR[0].len * 10, "h": STOR.len * 10}
+    if f["højre"] { f["x"] = -f["b"] - 20 } else { f["x"] = W + 20 }
+    return f
+}
+
 fn tegn_fisk(f, t) {
+    if f["type"] == "måne" {
+        # blødt måneskær omkring den
+        circle(f["x"] + f["b"] / 2, f["y"] + f["h"] / 2, 34 + int(sin(t * 3) * 4), "#ffe68022")
+    }
+    if f["type"] == "big" {
+        circle(f["x"] + f["b"] / 2, f["y"] + f["h"] / 2, 90 + int(sin(t * 2) * 6), "#dfe8ff18")
+    }
     let bob = int(sin(t * 4 + f["y"]) * 3)
     # ålen vrider sig
     if f["type"] == "ål" { bob = int(sin(t * 9 + f["x"] * 0.03) * 7) }
-    sprite(form(f["type"]), f["x"], f["y"] + bob, S, FARVER[f["type"]], not f["højre"])
+    sprite(form(f["type"]), f["x"], f["y"] + bob, skala(f["type"]), FARVER[f["type"]], not f["højre"])
     if f["type"] == "dark" {
         # lilla gnister omkring den
         let k = 0
@@ -146,6 +459,97 @@ fn tegn_fisk(f, t) {
             let gx = f["x"] + ((int(t * 6) + k * 17) % 9) * 8
             let gy = f["y"] - 8 + ((int(t * 4) + k * 5) % 4) * 12
             rect(gx, gy, 4, 4, "#c48cff")
+            k += 1
+        }
+    }
+    if f["type"] == "enhjørning" {
+        # regnbue-stjernestøv bag halen
+        let regnbue = ["#ff3b6b", "#ff9b2f", "#ffe84a", "#5ef25e", "#3fd0ff", "#a06bff"]
+        let k = 0
+        while k < 6 {
+            let bag = f["x"] - 10 - k * 10
+            if not f["højre"] { bag = f["x"] + f["b"] + 6 + k * 10 }
+            let gy = f["y"] + 20 + int(sin(t * 6 + k) * 6) + k * 3
+            if (int(t * 8) + k) % 3 != 0 { rect(bag, gy, 6, 6, regnbue[k]) }
+            k += 1
+        }
+    }
+    if f["type"] == "rubin" {
+        # røde og hvide funkler
+        let k = 0
+        while k < 4 {
+            let gx = f["x"] + 4 + ((int(t * 9) + k * 11) % 6) * 10
+            let gy = f["y"] - 10 + ((int(t * 6) + k * 7) % 4) * 11
+            let farve = "#ff4f86"
+            if k % 2 == 0 { farve = "#ffffff" }
+            rect(gx, gy, 3, 11, farve)
+            rect(gx - 4, gy + 4, 11, 3, farve)
+            k += 1
+        }
+    }
+    if f["type"] == "hibiskus" {
+        # blomsterblade der daler bag hende
+        let k = 0
+        while k < 4 {
+            let bx = f["x"] + 20 + k * 34 + int(sin(t * 2 + k) * 8)
+            let by = f["y"] - 6 + ((int(t * 30) + k * 23) % 60)
+            let farve = "#e8335a"
+            if k % 2 == 1 { farve = "#b98cf0" }
+            rect(bx, by, 5, 4, farve)
+            rect(bx + 2, by - 2, 3, 2, farve)
+            k += 1
+        }
+    }
+    if f["type"] == "cowgirl" {
+        # guldstjerner der blinker om hatten
+        let k = 0
+        while k < 3 {
+            if (int(t * 5) + k) % 3 != 0 {
+                let gx = f["x"] + 40 + k * 44
+                let gy = f["y"] - 8 + (k % 2) * 6
+                rect(gx, gy - 4, 2, 10, "#ffd84a")
+                rect(gx - 4, gy, 10, 2, "#ffd84a")
+            }
+            k += 1
+        }
+    }
+    if f["type"] == "vampyr" {
+        # små røde flagermus der blafrer omkring hende
+        let k = 0
+        while k < 3 {
+            let gx = f["x"] + 20 + ((int(t * 4) + k * 13) % 6) * 18
+            let gy = f["y"] - 10 + int(sin(t * 8 + k * 2) * 6)
+            let vinge = 4
+            if (int(t * 10) + k) % 2 == 0 { vinge = 2 }
+            rect(gx, gy, 4, 3, "#c8203c")
+            rect(gx - 5, gy - vinge + 2, 5, 2, "#c8203c")
+            rect(gx + 4, gy - vinge + 2, 5, 2, "#c8203c")
+            k += 1
+        }
+    }
+    if f["type"] == "ridder" {
+        # sølvglimt på rustningen
+        let k = 0
+        while k < 2 {
+            let gx = f["x"] + 30 + ((int(t * 5) + k * 11) % 7) * 12
+            let gy = f["y"] + 16 + ((int(t * 3) + k * 5) % 3) * 14
+            rect(gx, gy, 3, 9, "#ffffff")
+            rect(gx - 3, gy + 3, 9, 3, "#ffffff")
+            k += 1
+        }
+    }
+    if f["type"] == "måne" or f["type"] == "big" {
+        # små stjerner der blinker om den
+        let k = 0
+        let n = 3
+        if f["type"] == "big" { n = 6 }
+        while k < n {
+            if (int(t * 4) + k) % 3 != 0 {
+                let gx = f["x"] + 6 + ((k * 37 + int(t * 2) * 13) % max(1, f["b"] - 10))
+                let gy = f["y"] - 12 + ((k * 23) % (f["h"] + 20))
+                rect(gx, gy - 3, 2, 8, "#fff6c8")
+                rect(gx - 3, gy, 8, 2, "#fff6c8")
+            }
             k += 1
         }
     }

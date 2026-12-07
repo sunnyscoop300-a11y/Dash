@@ -639,3 +639,41 @@ fn method(obj: value, name: str, args: []value, line: int) (value | failed) = {
 	};
 	return dief(line, "en {} har ingen metode '.{}()'", typename(obj), name);
 };
+
+// Antal CPU-kerner til splash-løkker: /sys/devices/system/cpu/online
+// ("0-15" → 16, "0-3,6-7" → 6). Kan den ikke læses, bruges 4.
+fn kerner() size = {
+	const f = match (os::open("/sys/devices/system/cpu/online")) {
+	case let f: io::file => yield f;
+	case => return 4;
+	};
+	const data = match (io::drain(f)) {
+	case let d: []u8 => yield d;
+	case =>
+		close(f);
+		return 4;
+	};
+	close(f);
+	defer free(data);
+	const s = strings::trim(strings::fromutf8_unsafe(data));
+	let n = 0z;
+	const dele = strings::split(s, ",")!;
+	defer free(dele);
+	for (let d .. dele) {
+		const (a, b) = strings::cut(d, "-");
+		const lo = match (strconv::stoz(a)) {
+		case let x: size => yield x;
+		case => return 4;
+		};
+		if (b == "") {
+			n += 1;
+			continue;
+		};
+		const hi = match (strconv::stoz(b)) {
+		case let x: size => yield x;
+		case => return 4;
+		};
+		if (hi >= lo) n += hi - lo + 1;
+	};
+	return if (n == 0) 4 else n;
+};

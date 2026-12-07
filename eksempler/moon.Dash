@@ -3,7 +3,7 @@
 # bob-navn: Moon
 # bob-kategori: program
 # bob-farve: #6c3ad6
-# bob-om: Henter dine Suno-sange ned under månen med cover og tags. Spærrer Suno en sang, åbner Moon usesuno for dig og lægger sangen på plads bagefter.
+# bob-om: Henter dine Suno-sange ned under månen med cover og tags. Spærrer Suno en sang, henter Moon den via nafy.ai og lægger sangen på plads bagefter.
 #
 #   moon https://suno.com/s/bHxYeKbG3Q5mFvUJ      én sang (kort link, /song/-link eller bare ID'et)
 #   moon link1 link2 link3                       flere på én gang
@@ -283,7 +283,7 @@ fn søg(navn) {
     return ider[0]
 }
 
-# ── når Suno spærrer: usesuno i browseren, moon gør resten ──
+# ── når Suno spærrer: sunoaidownload.com i browseren, moon gør resten ──
 fn download_mapper() {
     let d = []
     for m in ["{home}/Downloads", "/storage/emulated/0/Download"] {
@@ -294,7 +294,7 @@ fn download_mapper() {
 
 fn mp3_liste() {
     let alle = []
-    for d in download_mapper() { alle = alle + glob("{d}/*.mp3") }
+    for d in download_mapper() { alle = alle + glob("{d}/*.mp3") + glob("{d}/*.wav") }
     return alle
 }
 
@@ -419,10 +419,11 @@ fn til_sky(fil) {
     let mappe = sky_mappe(rc, kunstner)
     if mappe == "" { return nil }
 
-    # albummer med numre ("05.TITEL.mp3"): samme format og næste nummer, og ingen dubletter
+    # albummer med numre ("05.TITEL.mp3" eller "05 - TITEL.mp3"): samme format og næste nummer, og ingen dubletter
     let navn = fil.name
     let højeste = 0
     let nummereret = false
+    let streg = false
     let ud = $(try $rc lsf "terabox:{mappe}/" --files-only 2> /dev/null)
     for l in ud.lines() {
         let f = l.trim()
@@ -430,7 +431,13 @@ fn til_sky(fil) {
         let stamme = f.replace(".mp3", "")
         let f_titel = stamme
         let nr = stamme.split(".")[0]
-        if kun_cifre(nr) and stamme.contains(".") {
+        let nr2 = stamme.split(" - ")[0].trim()
+        if kun_cifre(nr2) and stamme.contains(" - ") {
+            nummereret = true
+            streg = true
+            if int(nr2) > højeste { højeste = int(nr2) }
+            f_titel = stamme.replace(stamme.split(" - ")[0] + " - ", "").trim()
+        } else if kun_cifre(nr) and stamme.contains(".") {
             nummereret = true
             if int(nr) > højeste { højeste = int(nr) }
             f_titel = stamme.replace(nr + ".", "").trim()
@@ -442,14 +449,36 @@ fn til_sky(fil) {
             return nil
         }
     }
+    # et nyt, tomt album ("Kunstner - Album", ikke MIX): første sang bliver 01
+    let antal = 0
+    for l in ud.lines() { if l.trim() != "" { antal += 1 } }
+    if antal == 0 and mappe.contains(" - ") and not mappe.upper().ends_with(" MIX") { nummereret = true }
+    let op = fil
     if nummereret {
         let n = højeste + 1
         let nn = "{n}"
         if n < 10 { nn = "0{n}" }
-        navn = "{nn}.{fil_sikker(titel)}.mp3"
+        if streg { navn = "{nn} - {fil_sikker(titel)}.mp3" }
+        else { navn = "{nn}.{fil_sikker(titel)}.mp3" }
+        # spornummer + album-tags i kopien til albummet (den lokale fil røres ikke)
+        let album = mappe
+        if mappe.contains(" - ") { album = mappe.replace(mappe.split(" - ")[0] + " - ", "").trim() }
+        let ak = kunstner
+        if ak == "" { ak = mappe.split(" - ")[0].trim() }
+        let spor = "{tmp}/sky-spor.mp3"
+        rm -f $spor
+        let fa = ["-y", "-loglevel", "error", "-i", "{fil}", "-c", "copy", "-map", "0", "-id3v2_version", "3",
+                  "-metadata", "track={n}", "-metadata", "album={album}", "-metadata", "title={titel}"]
+        if ak != "" { fa = fa + ["-metadata", "artist={ak}", "-metadata", "album_artist={ak}"] }
+        fa.push(spor)
+        try ffmpeg $fa 2> "{tmp}/spor.txt"
+        if status == 0 and exists(spor) {
+            op = spor
+            echo "{NAT}   💿  spor {nn} på {album}{R}"
+        }
     }
     let mål = "terabox:{mappe}/{navn}"
-    try $rc copyto $fil $mål > /dev/null 2> "{tmp}/sky.txt"
+    try $rc copyto $op $mål > /dev/null 2> "{tmp}/sky.txt"
     if status == 0 { echo "{NAT}   ☁  op på TeraBox{R}  {DIM}{mappe}/{navn}{R}" }
     else { echo "{SKYGGE}   ☁  TeraBox-upload fejlede{R} {DIM}(sangen ligger stadig lokalt){R}" }
 }
@@ -483,12 +512,190 @@ fn åbn(url) {
     return false
 }
 
-# lægger en hentet mp3 på plads med moons navn og tags, coveret bliver
+# sunoaidownload.com har intet ?url= — Moon finder sit mini-vindue, klikker i feltet, skriver linket,
+# trykker Download og bagefter "MP3 Download" (xdotool, X11). Hvor de sidder, husker Moon fra  moon --kalibrer
+let KLIK = "{conf}/sunoaidownload-klik"
+
+# det vindue, der har fokus lige nu (terminalen, før mini-vinduet åbner)
+fn aktivt_vindue() {
+    return $(try xdotool getactivewindow 2> /dev/null).trim()
+}
+
+# mini-vinduet: det nye vindue, der får fokus efter åbn()
+fn sd_vindue(før) {
+    let n = 0
+    while n < 20 {
+        sleep 1
+        let w = aktivt_vindue()
+        if w != "" and w != før {
+            let navn = $(try xdotool getwindowname $w 2> /dev/null).trim()
+            if not navn.starts_with("Terminal") {
+                let g = vindue_geo(w)
+                let bx = g["WIDTH"]
+                let hy = g["HEIGHT"]
+                echo "{DIM}   vindue: {navn}  ({bx}x{hy}){R}"
+                return w
+            }
+        }
+        n += 1
+    }
+    let fundne = $(try xdotool search --onlyvisible --name "^Suno Downloader" 2> /dev/null).trim()
+    if fundne != "" { return fundne.lines().last.trim() }
+    return ""
+}
+
+fn vindue_geo(w) {
+    let g = {"X": 0, "Y": 0, "WIDTH": 0, "HEIGHT": 0}
+    for l in $(try xdotool getwindowgeometry --shell $w).lines() {
+        if l.contains("=") {
+            let d = l.split("=")
+            if g.has(d[0]) { g[d[0]] = int(d[1].trim()) }
+        }
+    }
+    return g
+}
+
+fn mus_i_vindue(w) {
+    let m = {"X": 0, "Y": 0}
+    for l in $(try xdotool getmouselocation --shell).lines() {
+        if l.contains("=") {
+            let d = l.split("=")
+            if m.has(d[0]) { m[d[0]] = int(d[1].trim()) }
+        }
+    }
+    let g = vindue_geo(w)
+    return [m["X"] - g["X"], m["Y"] - g["Y"]]
+}
+
+fn sd_udfyld(sang, før) {
+    echo "{NAT}   ✍  Moon sætter linket ind på sunoaidownload om lidt — rør ikke mus og tastatur{R}"
+    let w = sd_vindue(før)
+    if w == "" {
+        echo "{DIM}   fandt ikke vinduet — indsæt selv linket{R}"
+        return nil
+    }
+    if not exists(KLIK) {
+        echo "{DIM}   Moon ved ikke, hvor knapperne sidder — kør én gang:  moon --kalibrer{R}"
+        return nil
+    }
+    let d = read(KLIK).trim().split(" ")
+    if d.len != 6 {
+        echo "{DIM}   gammel kalibrering — kør igen:  moon --kalibrer{R}"
+        return nil
+    }
+    let p = [int(d[0]), int(d[1]), int(d[2]), int(d[3]), int(d[4]), int(d[5])]
+    sleep 4
+    try xdotool windowactivate --sync $w 2> /dev/null
+    try xdotool mousemove --window $w $p[0] $p[1] click 1
+    sleep 1
+    try xdotool key ctrl+a
+    try xdotool type --delay 15 $sang
+    sleep 1
+    try xdotool mousemove --window $w $p[2] $p[3] click 1
+    echo "{NAT}   ✔  linket er skrevet ind, og Download er trykket{R}"
+    sleep 7
+    try xdotool mousemove --window $w $p[4] $p[5] click 1
+    echo "{NAT}   ✔  MP3 er trykket{R}"
+}
+
+# venter til musen står stille inde i vinduet (og ikke samme sted som sidst)
+fn vent_på_mus(w, gamle, ro) {
+    let g = vindue_geo(w)
+    let før = [-1, -1]
+    let stille = 0
+    let n = 0
+    while n < 90 {
+        sleep 1
+        let m = mus_i_vindue(w)
+        let inde = m[0] > 0 and m[1] > 0 and m[0] < g["WIDTH"] and m[1] < g["HEIGHT"]
+        let ny = true
+        for o in gamle {
+            if abs(m[0] - o[0]) <= 15 and abs(m[1] - o[1]) <= 15 { ny = false }
+        }
+        if inde and ny and m[0] == før[0] and m[1] == før[1] {
+            stille += 1
+            if stille >= ro {
+                let mx = m[0]
+                let my = m[1]
+                echo "   ✔ {mx},{my}"
+                return m
+            }
+        } else { stille = 0 }
+        før = m
+        n += 1
+    }
+    return før
+}
+
+# moon --kalibrer: du peger på feltet, Download og MP3 — Moon husker stederne i vinduet
+fn sd_kalibrer() {
+    mkdir -p $conf
+    let fv = aktivt_vindue()
+    åbn("https://sunoaidownload.com/")
+    echo "{NAT}🔭 sunoaidownload åbner i mini-vinduet …{R}"
+    let w = sd_vindue(fv)
+    if w == "" {
+        echo "{SKYGGE}fandt ikke vinduet{R}"
+        return nil
+    }
+    echo "{MÅNE}👉 1/3: flyt musen ind i mini-vinduet og hold den stille midt i feltet 'Paste a Suno song URL here'{R}"
+    let a = vent_på_mus(w, [], 3)
+    echo "{MÅNE}👉 2/3: flyt musen ned på den store Download-knap og hold den stille (tryk ikke){R}"
+    let b = vent_på_mus(w, [a], 3)
+    # Moon prøver selv: skriver et test-link og trykker Download (så du ikke skal kopiere noget)
+    echo "{NAT}   ✍  Moon skriver et test-link og trykker Download — rør ikke musen et øjeblik{R}"
+    let ax0 = a[0]
+    let ay0 = a[1]
+    let bx0 = b[0]
+    let by0 = b[1]
+    try xdotool windowactivate --sync $w 2> /dev/null
+    try xdotool mousemove --window $w $ax0 $ay0 click 1
+    sleep 1
+    try xdotool key ctrl+a
+    try xdotool type --delay 15 "https://suno.com/song/b97a820c-fb43-4a72-a17d-0c053a472821"
+    sleep 1
+    try xdotool mousemove --window $w $bx0 $by0 click 1
+    sleep 5
+    echo "{MÅNE}👉 3/3: når MP3-knappen kommer frem, så hold musen stille på den (tryk ikke){R}"
+    let c = vent_på_mus(w, [a], 5)
+    let ax = a[0]
+    let ay = a[1]
+    let bx = b[0]
+    let by = b[1]
+    let cx = c[0]
+    let cy = c[1]
+    write(KLIK, "{ax} {ay} {bx} {by} {cx} {cy}\n")
+    echo "{MÅNE}🌕 husket: feltet {ax},{ay} · Download {bx},{by} · MP3 {cx},{cy}{R}"
+}
+
+# cover-links til den sang, der lægges på plads (sættes af hent_sang)
+let PLADS_COVER = []
+
+# lægger en hentet mp3/wav på plads med moons navn og tags — mangler den cover,
+# henter Moon Sunos cover og bager det ind (downloader-siderne giver tit ingen cover)
 fn læg_på_plads(kilde, kunstner, titel, mappe) {
     let navn = titel
     if kunstner != "" { navn = "{kunstner} - {titel}" }
     let ud = "{mappe}/" + fil_sikker(navn) + ".mp3"
-    let fa = ["-y", "-loglevel", "error", "-i", kilde, "-map", "0", "-c", "copy", "-id3v2_version", "3", "-metadata", "title={titel}", "-metadata", "album={titel}"]
+    # mp3 kopieres som den er; wav laves om til mp3 i høj kvalitet
+    let lyd = ["-c:a", "copy"]
+    if kilde.ends_with(".wav") { lyd = ["-map_metadata", "-1", "-c:a", "libmp3lame", "-q:a", "0"] }
+    let har_cover = $(try ffprobe -v error -select_streams v -show_entries stream=index -of csv=p=0 $kilde).trim() != ""
+    let cover = ""
+    if not har_cover {
+        for cu in PLADS_COVER {
+            if cover == "" and cu != "" and hent(cu, "{tmp}/plads-cover.jpg") and er_billede("{tmp}/plads-cover.jpg") { cover = "{tmp}/plads-cover.jpg" }
+        }
+    }
+    let fa = ["-y", "-loglevel", "error", "-i", kilde]
+    if cover != "" {
+        fa = fa + ["-i", cover, "-map", "0:a", "-map", "1:v"] + lyd
+        fa = fa + ["-c:v", "mjpeg", "-vf", "scale=600:600:force_original_aspect_ratio=decrease", "-pix_fmt", "yuvj420p", "-q:v", "3", "-disposition:v", "attached_pic",
+                   "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
+    } else {
+        fa = fa + ["-map", "0"] + lyd + ["-c:v", "copy"]
+    }
+    fa = fa + ["-id3v2_version", "3", "-metadata", "title={titel}", "-metadata", "album={titel}"]
     if kunstner != "" { fa = fa + ["-metadata", "artist={kunstner}", "-metadata", "album_artist={kunstner}"] }
     fa.push("{tmp}/plads.mp3")
     rm -f "{tmp}/plads.mp3"
@@ -496,7 +703,89 @@ fn læg_på_plads(kilde, kunstner, titel, mappe) {
     if status != 0 or not exists("{tmp}/plads.mp3") { return "ffmpeg kunne ikke læse {kilde.name}" }
     mv "{tmp}/plads.mp3" $ud
     rm -f $kilde
+    if cover != "" { echo "{DIM}   🖼  Suno-coveret er bagt ind{R}" }
+    PLADS_COVER = []
     return ud
+}
+
+# nafy.ai uden browser: POST linket → sunoId, spørg indtil "ready", hent så filen (?file=1)
+fn nafy_hent(sang) {
+    let api = "https://nafy.ai/api/suno-downloader"
+    let ref = "https://nafy.ai/suno-downloader"
+    let j = "{tmp}/nafy.json"
+    let body = "\{\"link\":\"{sang}\",\"format\":\"mp3\"\}"
+    rm -f $j
+    try curl -sS --max-time 40 -X POST $api -A $UA -H "Content-Type: application/json" -H "Origin: https://nafy.ai" -e $ref -d $body -o $j 2> /dev/null
+    if not exists(j) { return "" }
+    let sid = $(try jq -r '.sunoId // ""' $j 2> /dev/null).trim()
+    if sid == "" {
+        let fejl = $(try jq -r '.error // "?"' $j 2> /dev/null).trim()
+        echo "{DIM}   nafy: {fejl}{R}"
+        return ""
+    }
+    echo "{NAT}   🛰  nafy.ai gør sangen klar …{R}"
+    let n = 0
+    let klar = false
+    while n < 45 and not klar {
+        rm -f $j
+        try curl -sS --max-time 20 -A $UA -e $ref -o $j "{api}?id={sid}&format=mp3" 2> /dev/null
+        let st = ""
+        if exists(j) { st = $(try jq -r '.status // ""' $j 2> /dev/null).trim() }
+        if st == "ready" { klar = true }
+        else if st == "failed" or st == "expired" {
+            echo "{DIM}   nafy: {st}{R}"
+            return ""
+        } else {
+            sleep 3
+            n += 1
+        }
+    }
+    if not klar {
+        echo "{DIM}   nafy blev ikke færdig i tide{R}"
+        return ""
+    }
+    let ud = "{tmp}/nafy.mp3"
+    rm -f $ud
+    try curl -sSL --max-time 300 -A $UA -e $ref -o $ud "{api}?id={sid}&format=mp3&file=1" 2> /dev/null
+    if not exists(ud) or not er_lyd(ud) {
+        echo "{DIM}   nafy gav ingen lydfil{R}"
+        return ""
+    }
+    echo "{NAT}   ✔  nafy.ai leverede sangen{R}"
+    return ud
+}
+
+# sunoaidownload.com uden browser: deres /api/sniff giver en lyd-adresse, curl henter den
+fn sniff_hent(sang) {
+    let j = "{tmp}/sniff.json"
+    let body = "\{\"url\":\"{sang}\",\"supportsAudioConversion\":true\}"
+    rm -f $j
+    try curl -sS --max-time 40 -X POST "https://sunoaidownload.com/api/sniff" -A $UA -H "Content-Type: application/json" -H "Origin: https://sunoaidownload.com" -e "https://sunoaidownload.com/" -d $body -o $j 2> /dev/null
+    if not exists(j) { return "" }
+    let lydurl = $(try jq -r '.audio // ""' $j 2> /dev/null).trim()
+    if lydurl == "" { lydurl = $(try jq -r '.video // ""' $j 2> /dev/null).trim() }
+    if lydurl == "" {
+        let st = $(try jq -r '.mediaStatus.audio // "?"' $j 2> /dev/null).trim()
+        echo "{DIM}   sunoaidownload: lyden er '{st}' — de kan heller ikke få den{R}"
+        return ""
+    }
+    if lydurl.starts_with("/") { lydurl = "https://sunoaidownload.com" + lydurl }
+    echo "{NAT}   🛰  sunoaidownload har lyden — månen henter den direkte{R}"
+    let rå = "{tmp}/sniff.lyd"
+    rm -f $rå
+    try curl -sSL --max-time 300 -A $UA -e "https://sunoaidownload.com/" -o $rå $lydurl 2> /dev/null
+    if not exists(rå) or not er_lyd(rå) { return "" }
+    let ud = "{tmp}/sniff.mp3"
+    rm -f $ud
+    let h = hex_start(rå, 3)
+    if h == "494433" or h.starts_with("fff") {
+        mv $rå $ud
+    } else {
+        try ffmpeg -y -loglevel error -i $rå -vn -c:a libmp3lame -q:a 0 $ud 2> /dev/null
+        rm -f $rå
+    }
+    if exists(ud) { return ud }
+    return ""
 }
 
 # ── hent én sang ──
@@ -513,22 +802,36 @@ fn hent_sang(arg, mappe, nr) {
     if lyd == nil {
         let sm = ret_kunstner(metadata(id))
         if sm["titel"] == "" { return "ingen lyd fundet for {id} — er sangen privat?" }
-        let url = "https://usesuno.com/tools/downloader/?url=https://suno.com/song/{id}"
+        let sang = "https://suno.com/song/{id}"
+        let url = "https://sunoaidownload.com/"
+        write("{tmp}/link.txt", sang)
+        if which("wl-copy") != nil and env("WAYLAND_DISPLAY", "") != "" { try setsid -f wl-copy $sang }
+        else if which("xclip") != nil { try setsid -f xclip -selection clipboard "{tmp}/link.txt" }
         let vis = sm["titel"]
         if sm["kunstner"] != "" { vis = "{sm["kunstner"]} — {sm["titel"]}" }
         echo "{SKYGGE}🌘  Suno spærrer{R}  {STJERNE}{vis}{R}"
+        let sa = nafy_hent(sang)
+        if sa == "" { sa = sniff_hent(sang) }
+        if sa != "" {
+            PLADS_COVER = [sm["cover"], "https://cdn2.suno.ai/image_large_{id}.jpeg", "https://cdn1.suno.ai/image_large_{id}.jpeg", "https://cdn2.suno.ai/image_{id}.jpeg"]
+            return læg_på_plads(sa, sm["kunstner"], sm["titel"], mappe)
+        }
         # mobilen (moon kører i Ubuntu): Termux åbner browseren bagefter
         if env("MOON_TERMUX", "") != "" {
             mkdir -p /tmp/moon-job
-            append("/tmp/moon-job/job", "{url}\t{sm["kunstner"]}\t{sm["titel"]}\n")
+            append("/tmp/moon-job/job", "{url}\t{sm["kunstner"]}\t{sm["titel"]}\t{sang}\t{id}\n")
             return "VENTER"
         }
         let før = mp3_liste()
+        let fv = aktivt_vindue()
         if not åbn(url) { return "Suno spærrer — åbn selv {url}" }
-        echo "{NAT}   🔭 usesuno er åbnet i browseren — tryk Audio → MP3{R}"
+        echo "{NAT}   🔭 sunoaidownload er åbnet — linket sættes ind, og MP3 hentes{R}"
+        echo "{DIM}   linket: {sang}{R}"
+        if which("xdotool") != nil and env("WAYLAND_DISPLAY", "") == "" { sd_udfyld(sang, fv) }
         echo "{DIM}   månen venter på sangen i Downloads (op til 10 min) …{R}"
         let ny = vent_på_ny(før, 600)
         if ny == "" { return "ingen mp3 kom i Downloads — prøv igen" }
+        PLADS_COVER = [sm["cover"], "https://cdn2.suno.ai/image_large_{id}.jpeg", "https://cdn1.suno.ai/image_large_{id}.jpeg", "https://cdn2.suno.ai/image_{id}.jpeg"]
         return læg_på_plads(ny, sm["kunstner"], sm["titel"], mappe)
     }
     let m = ret_kunstner(metadata(id))
@@ -619,6 +922,9 @@ for a in args {
         næste_er_fil = false
     } else if a == "-f" {
         næste_er_fil = true
+    } else if a == "--kalibrer" {
+        sd_kalibrer()
+        exit 0
     } else if a == "--fix" {
         # moon --fix FIL KUNSTNER TITEL   (bruges af Termux-wrapperen)
         mkdir -p $tmp
@@ -626,6 +932,11 @@ for a in args {
         mkdir -p $mp
         let i = 0
         while args[i] != "--fix" { i += 1 }
+        # 5. argument (sangens ID) giver Suno-coveret, hvis filen kom uden
+        if i + 4 < args.len and args[i + 4] != "" {
+            let sid = args[i + 4]
+            PLADS_COVER = ["https://cdn2.suno.ai/image_large_{sid}.jpeg", "https://cdn1.suno.ai/image_large_{sid}.jpeg", "https://cdn2.suno.ai/image_{sid}.jpeg"]
+        }
         let r = læg_på_plads(args[i + 1], args[i + 2], args[i + 3], mp)
         if r.starts_with("/") {
             echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}"
@@ -675,7 +986,7 @@ for l in links {
     nr += 1
     if r == "VENTER" {
         venter += 1
-        echo "{DIM}   ✧ usesuno åbnes, når månen er færdig her{R}"
+        echo "{DIM}   ✧ sunoaidownload åbnes, når månen er færdig her{R}"
     } else if r.starts_with("/") {
         echo "{MÅNE}🌕  landet{R}  {STJERNE}{r.name}{R}"
         til_sky(r)
@@ -693,7 +1004,7 @@ let måne = FASER[int(gemt.len * 4 / n)]
 echo ""
 echo "{NAT}   ·  ✦  ·  ✧  ·  ✦  ·  ✧  ·  ✦  ·{R}"
 if venter > 0 {
-    echo "{MÅNE}{måne}  {gemt.len}/{n} hentet{R} — {NAT}{venter} venter på usesuno{R}"
+    echo "{MÅNE}{måne}  {gemt.len}/{n} hentet{R} — {NAT}{venter} venter på sunoaidownload{R}"
 } else if skygge.len == 0 {
     echo "{MÅNE}{måne}  fuldmåne!{R} alle {n} {ord} er hentet på {tid} s"
 } else {

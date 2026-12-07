@@ -1,0 +1,97 @@
+# katcha/kerne.Dash — Fælles: hukommelsen, CPU-registrene og små hjælpere
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── hukommelse ─────────────────────────
+
+let RAM = bytes(0x200000)        # 2 MB
+let BIOS = bytes(0x80000)        # 512 KB
+let SPAD = bytes(0x400)          # scratchpad, 1 KB
+let IO = bytes(0x2000)           # I/O-registre uden egen logik
+let VRAM = bytes(1024 * 512 * 2) # GPU'ens 1 MB, 1024×512 16-bit pixels
+let R = bytes(32 * 4)            # CPU-registrene r0-r31
+let GTE = bytes(64 * 4)          # COP2: 32 data + 32 kontrol (kun lager indtil videre)
+let TM = bytes(3 * 16)           # timerne: værdi, mode, mål
+
+# ───────────────────────── CPU-tilstand ─────────────────────────
+
+let pc = 0xbfc00000
+let next_pc = 0xbfc00004
+let cur_pc = 0xbfc00000
+let hi = 0
+let lo = 0
+let slot = false        # instruktionen ved pc står i et delay slot
+let in_delay = false
+let ld_r = 0            # load delay: registeret, der får en værdi efter næste instruktion
+let ld_v = 0
+let pend_r = 0
+let pend_v = 0
+let sr = 0              # COP0 12
+let cause = 0           # COP0 13
+let epc = 0             # COP0 14
+let badv = 0            # COP0 8
+let cache_ctrl = 0
+let i_stat = 0
+let i_mask = 0
+let post = 0            # BIOS'ens boot-trin (0x1f802041)
+let steps = 0
+let stopped = false     # BREAK i testtilstand
+let raw_mode = false
+let tty = ""
+let tty_line = ""
+let log_on = false       # --log: skriv hvad der sker i terminalen
+
+let ASCII = " !\"#\$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|\}~"
+
+fn imin(a, b) {
+    if a < b { return a }
+    return b
+}
+
+fn imax(a, b) {
+    if a > b { return a }
+    return b
+}
+
+fn rg(i) {
+    return rd32(R, i << 2)
+}
+
+# Skriv et register. Overhaler en load i luften til samme register.
+fn setr(i, v) {
+    if i == 0 { return }
+    if i == pend_r { pend_r = 0 }
+    wr32(R, i << 2, v)
+}
+
+# En load: værdien lander først efter næste instruktion.
+fn ld(i, v) {
+    if i == 0 { return }
+    if i == pend_r { pend_r = 0 }
+    ld_r = i
+    ld_v = v
+}
+
+fn irq(n) {
+    i_stat = i_stat | (1 << n)
+    if log_on { wr32(IRQH, n * 4, rd32(IRQH, n * 4) + 1) }
+}
+
+fn putc(c) {
+    if c == 10 {
+        if log_on { parr.err("TTY  " + tty_line) }
+        tty = tty + tty_line + "\n"
+        tty_line = ""
+        if tty.len > 3000 {
+            let ls = tty.lines()
+            let out = ""
+            let i = imax(ls.len - 30, 0)
+            while i < ls.len {
+                out = out + ls[i] + "\n"
+                i += 1
+            }
+            tty = out
+        }
+    } else if c >= 32 and c < 127 {
+        tty_line = tty_line + ASCII[c - 32]
+    }
+}

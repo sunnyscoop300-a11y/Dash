@@ -526,6 +526,25 @@ I JJGui tegner `blit(buf, adr, række_bytes, bredde, højde, format, x, y [, w, 
 pixels direkte fra en buffer — format 15 (PS1-VRAM), 24 (RGB) eller 32 — og
 skalerer dem til `w`×`h`. Det er sådan **KATCHA** (`eksempler/katcha.Dash`),
 PS1-emulatoren i ren Dash, viser skærmen.
+## Nyt i 0.17 «Lulu» 🌊
+
+Lulu er den lille vampyrpige i Farming Life in Another World — og i Dash løber
+man nu så hurtigt hen over vandet, at man aldrig synker:
+
+```dash
+splash fil in filer {
+    ffmpeg -i $fil "{fil}.mp3"
+}
+```
+
+`splash x in liste { … }` er en parallel løkke med én løber pr. CPU-kerne —
+ligesom `for x in liste parallel N`, bare uden at du skal tælle kernerne selv.
+`splash x in liste parallel 2 { … }` virker også. Løberne har hver deres kopi
+af variablerne, så det de ændrer, kommer ikke tilbage. Se `eksempler/splash.Dash`.
+
+Også nyt i Lulu: `sprint` (Dash Parr-udgaven af `import`), Edna, og en hel stak
+nye programmer i Bob: FISH OUT, Moon, Mayonaka TV, PHANTOM PAD og FANCY PANIC.
+
 ## Nyt i 0.16 «Zabuton» 🕷️
 
 Zabuton er kæmpeedderkoppen i Farming Life in Another World, der væver alt

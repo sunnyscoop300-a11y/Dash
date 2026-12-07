@@ -1,0 +1,137 @@
+# katcha/exe.Dash — PS-EXE, ISO9660 og hurtig boot fra skiven
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── PS-EXE og hurtig boot ─────────────────────────
+# Når BIOS'en når til shell'en (0x80030000), lægges programmet i RAM i stedet:
+# enten en .exe-fil eller den .exe, skivens SYSTEM.CNF peger på.
+
+let exe_path = ""
+let exe_wait = false
+let fast_boot = false      # start skivens .exe direkte (spring logoet over)
+let SEC = bytes(2048)
+
+fn load_exe_buf(h, navn) {
+    if bytes_len(h) < 0x800 or rd32(h, 0) != 0x582d5350 {     # "PS-X"
+        tty = tty + "KATCHA: " + navn + " er ikke en PS-X EXE\n"
+        return
+    }
+    let dst = rd32(h, 0x18) & 0x1fffff
+    let n = imin(rd32(h, 0x1c), bytes_len(h) - 0x800)
+    n = imin(n, 0x200000 - dst)
+    copy_bytes(RAM, dst, h, 0x800, n)
+    pc = rd32(h, 0x10)
+    next_pc = u32(pc + 4)
+    setr(28, rd32(h, 0x14))
+    let sp = u32(rd32(h, 0x30) + rd32(h, 0x34))
+    if rd32(h, 0x30) != 0 {
+        setr(29, sp)
+        setr(30, sp)
+    }
+    tty = tty + "KATCHA: startede " + navn + "\n"
+    if log_on { parr.err("EXE  startede {navn}  pc {pc:08x}  {n} bytes til {dst:x}") }
+}
+
+# Bytes som tekst (ASCII; alt andet bliver ?).
+fn buf_str(h, off, n) {
+    let s = ""
+    let i = 0
+    while i < n {
+        let c = rd8(h, off + i)
+        if c >= 32 and c < 127 { s = s + ASCII[c - 32] }
+        else if c == 10 { s = s + "\n" }
+        else if c != 13 and c != 0 { s = s + "?" }
+        i += 1
+    }
+    return s
+}
+
+let iso_size = 0
+
+# Find navn i mappen (lba, størrelse) → filens lba, eller -1. Størrelsen i iso_size.
+fn iso_find(dir_lba, dir_size, navn) {
+    let sek = 0
+    while sek * 2048 < dir_size {
+        disc_read(dir_lba + sek, SEC, 0)
+        let o = 0
+        while o < 2048 {
+            let len = rd8(SEC, o)
+            if len == 0 { break }
+            let nl = rd8(SEC, o + 32)
+            let n = buf_str(SEC, o + 33, nl).upper().split(";")[0]
+            if n.ends_with(".") { n = n.replace(".", "") }
+            if n == navn.upper() {
+                iso_size = rd32(SEC, o + 10)
+                return rd32(SEC, o + 2)
+            }
+            o += len
+        }
+        sek += 1
+    }
+    return -1
+}
+
+# En sti som "\\DEMO\\PENG.EXE" → lba (og iso_size), eller -1.
+fn iso_path(sti) {
+    disc_read(16, SEC, 0)
+    if buf_str(SEC, 1, 5) != "CD001" { return -1 }
+    let lba = rd32(SEC, 156 + 2)
+    iso_size = rd32(SEC, 156 + 10)
+    for del in sti.replace("/", "\\").split("\\") {
+        if del != "" {
+            lba = iso_find(lba, iso_size, del)
+            if lba < 0 { return -1 }
+        }
+    }
+    return lba
+}
+
+# Hvilken .exe skiven starter: BOOT-linjen i SYSTEM.CNF, ellers PSX.EXE.
+fn disc_boot_name() {
+    let lba = iso_path("SYSTEM.CNF")
+    if lba < 0 { return "PSX.EXE" }
+    disc_read(lba, SEC, 0)
+    for line in buf_str(SEC, 0, imin(iso_size, 2048)).lines() {
+        let l = line.trim()
+        if l.upper().starts_with("BOOT") {
+            let v = l.split("=")
+            if v.len >= 2 {
+                let navn = v[1].trim()
+                let k = navn.split(":")
+                navn = k[k.len - 1].split(";")[0].trim()
+                return navn
+            }
+        }
+    }
+    return "PSX.EXE"
+}
+
+fn load_disc_exe() {
+    let navn = disc_boot_name()
+    let lba = iso_path(navn)
+    if lba < 0 {
+        tty = tty + "KATCHA: kan ikke finde " + navn + " på skiven\n"
+        if log_on { parr.err("EXE  kan ikke finde {navn} på skiven") }
+        return
+    }
+    let n = iso_size
+    let h = bytes((n + 2047) // 2048 * 2048)
+    let k = 0
+    while k * 2048 < n {
+        disc_read(lba + k, h, k * 2048)
+        k += 1
+    }
+    cd_motor = true
+    load_exe_buf(h, navn)
+    free_bytes(h)
+}
+
+fn load_exe() {
+    exe_wait = false
+    if exe_path == "" {
+        load_disc_exe()
+        return
+    }
+    let h = read_bytes(exe_path)
+    load_exe_buf(h, exe_path.name)
+    free_bytes(h)
+}

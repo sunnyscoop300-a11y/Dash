@@ -13,7 +13,7 @@ use io;
 use math;
 use os;
 use os::exec;
-use rt;
+use sys;
 use strings;
 use unix::signal;
 
@@ -48,6 +48,10 @@ export type audio = struct {
 	// Samples an app streams in (see [[audio_stream]]), played as they come.
 	stream: []f32,
 	spos: size,
+	sfrac: f64,        // fraction between stream[spos] and stream[spos + 1]
+	sstep: f64,        // playback speed of the stream (≈ 1.0, see audio_pump)
+	slast: f32,        // last sample, for a soft fade when the stream runs dry
+	sused: bool,       // audio_stream has been used
 };
 
 // Players tried in order; each reads raw s16le mono 44100 Hz from stdin.
@@ -130,11 +134,11 @@ fn spawn(a: *audio, argv: []str) bool = {
 	};
 	match (io::close(rd)) { case => void; };
 	// Never let a full pipe stall the game.
-	const fl = match (rt::fcntl(wr: int, rt::F_GETFL, void)) {
+	const fl = match (sys::fcntl(wr: int, sys::F_GETFL, void)) {
 	case let f: int => yield f;
-	case rt::errno => yield 0;
+	case sys::errno => yield 0;
 	};
-	match (rt::fcntl(wr: int, rt::F_SETFL, fl | rt::O_NONBLOCK)) {
+	match (sys::fcntl(wr: int, sys::F_SETFL, fl | sys::O_NONBLOCK)) {
 	case => void;
 	};
 	a.fd = wr;
@@ -188,6 +192,7 @@ export fn audio_stream(a: *audio, samples: []f32) void = {
 		a.spos = 0;
 	};
 	append(a.stream, samples...)!;
+	a.sused = true;
 	const most = AUDIO_RATE: size / 4;
 	if (len(a.stream) > most) delete(a.stream[..len(a.stream) - most]);
 };
@@ -209,6 +214,20 @@ export fn audio_pump(a: *audio) void = {
 	if (target <= a.written) return;
 	// After a long stall don't try to catch up; just carry on.
 	if (target - a.written > AUDIO_RATE: u64 / 4) a.written = target - LEAD;
+
+	// Dynamic rate control for the stream (like RetroArch): keep ~80 ms
+	// queued. When too little arrives (the program runs a bit slow) play it
+	// slightly slower; when too much arrives, slightly faster. That way it
+	// doesn't run dry every moment, and there is no crackle.
+	if (a.sused) {
+		const fill = (len(a.stream) - a.spos): f64;
+		const want = AUDIO_RATE: f64 * 0.08;
+		let st = 1.0 + (fill - want) / want * 0.08;
+		if (st < 0.88) st = 0.88;
+		if (st > 1.04) st = 1.04;
+		// smooth the change over several frames
+		a.sstep = if (a.sstep == 0.0) st else a.sstep * 0.9 + st * 0.1;
+	};
 
 	for (a.written < target) {
 		let n = (target - a.written): size;
@@ -242,9 +261,23 @@ fn mixdown(a: *audio, n: size) void = {
 			acc += s.samples[p] * v.vol;
 			v.pos += v.step;
 		};
-		if (a.spos < len(a.stream)) {
-			acc += a.stream[a.spos];
-			a.spos += 1;
+		if (a.sused) {
+			if (a.spos + 1 < len(a.stream)) {
+				// linear between two samples, at the dynamic speed
+				const f = a.sfrac: f32;
+				const x = a.stream[a.spos] * (1.0 - f) + a.stream[a.spos + 1] * f;
+				acc += x;
+				a.slast = x;
+				a.sfrac += a.sstep;
+				for (a.sfrac >= 1.0) {
+					a.sfrac -= 1.0;
+					a.spos += 1;
+				};
+			} else {
+				// dry stream: fade softly towards silence instead of a click
+				a.slast *= 0.995;
+				acc += a.slast;
+			};
 		};
 		acc *= gain;
 		// Soft limiter, so many sounds at once don't crackle.

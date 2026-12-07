@@ -1,0 +1,295 @@
+# katcha/mdec.Dash — MDEC'en: PS1'ens videochip
+# Del af KATCHA (eksempler/katcha.Dash).
+#
+# Spillet sender en kvantiseringstabel (kommando 2), en IDCT-tabel (3) og så
+# film-data (1): run-length-kodede DCT-koefficienter, blok for blok. Hver
+# makroblok er 6 blokke à 8×8 — Cr, Cb og fire Y — der bliver til 16×16
+# pixels i 15- eller 24-bit. Spillet henter dem med DMA1 (eller læser dem
+# selv) og sender dem videre til GPU'en. Formlerne følger psx-spx.
+
+let mdec_left = 0            # parameter-ord tilbage i den aktuelle kommando
+let mdec_ctrl = 0            # bit 30/29: DMA ind/ud slået til
+let mdec_cmd = 0             # den aktuelle kommando (hele ordet)
+let MIN = bytes(0x100000)    # film-data, der venter på at blive afkodet
+let min_n = 0                # bytes i MIN
+let MOUT = bytes(0x100000)   # færdige pixels, spillet læser
+let mout_n = 0
+let mout_r = 0
+let MQ = bytes(128)          # kvantisering: 64 Y + 64 farve
+let MS = bytes(64 * 2)       # IDCT-tabellen (s16) ÷ 8
+let MBLK = bytes(64 * 4)     # én blok (i32)
+let MTMP = bytes(64 * 4)
+let MCR = bytes(64 * 4)      # farveblokkene til den aktuelle makroblok
+let MCB = bytes(64 * 4)
+let MY = bytes(64 * 4)
+let ZAGZIG = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+    12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63]
+let ZZ = bytes(64)
+let MZS = bytes(8)           # søjlerne med koefficienter (til IDCT'ens 2. omgang)
+let mdec_film = 0            # --log: makroblokke afkodet
+
+fn mdec_init() {
+    let i = 0
+    while i < 64 {
+        wr8(ZZ, i, ZAGZIG[i])
+        i += 1
+    }
+}
+mdec_init()
+
+fn s10(v) {
+    return ((v & 0x3ff) ^ 0x200) - 0x200
+}
+
+# Én blok fra MIN (fra byte-adressen p) → MBLK (IDCT gjort). Giver ny p.
+# farve: kvantiseringstabel 64..127 i stedet for 0..63
+fn mdec_block(p, farve) {
+    fill_bytes(MBLK, 0, 256, 0)
+    let qo = 0
+    if farve { qo = 64 }
+    # spring fyld (0xfe00) over
+    while p + 2 <= min_n and rd16(MIN, p) == 0xfe00 { p += 2 }
+    if p + 2 > min_n { return p }
+    let n = rd16(MIN, p)
+    p += 2
+    let qs = n >> 10
+    let k = 0
+    let kol = 0                      # søjler med noget i (til den hurtige IDCT)
+    let val = s10(n) * rd8(MQ, qo)
+    while true {
+        if qs == 0 { val = s10(n) * 2 }
+        val = imax(-0x400, imin(0x3ff, val))
+        let pos = k
+        if qs > 0 { pos = rd8(ZZ, k) }
+        wr32(MBLK, pos * 4, u32(val))
+        kol = kol | (1 << (pos & 7))
+        if p + 2 > min_n { break }
+        n = rd16(MIN, p)
+        p += 2
+        if n == 0xfe00 { break }
+        k += (n >> 10) + 1
+        if k > 63 { break }
+        val = (s10(n) * rd8(MQ, qo + k) * qs + 4) // 8
+    }
+    mdec_idct(kol)
+    return p
+}
+
+# 2D-IDCT i to omgange: ud[x + y*8] = Σz ind[y + z*8] · S[x + z*8]
+fn mdec_idct(kol) {
+    # 1. omgang: kun søjler med koefficienter (resten giver nul)
+    fill_bytes(MTMP, 0, 256, 0)
+    let y = 0
+    while y < 8 {
+        if (kol & (1 << y)) != 0 {
+            let x = 0
+            while x < 8 {
+                let sum = 0
+                let z = 0
+                while z < 8 {
+                    let c = s32(rd32(MBLK, (y + z * 8) * 4))
+                    if c != 0 { sum += c * s16(rd16(MS, (x + z * 8) * 2)) }
+                    z += 1
+                }
+                wr32(MTMP, (x + y * 8) * 4, u32((sum + 0xfff) >> 13))
+                x += 1
+            }
+        }
+        y += 1
+    }
+    # 2. omgang: MTMP[y + z*8] er kun andet end nul for z i kol, så de andre
+    # z springes over (typisk er kun 1-3 af de 8 søjler i brug)
+    let zs = MZS
+    let nz = 0
+    let z0 = 0
+    while z0 < 8 {
+        if (kol & (1 << z0)) != 0 {
+            wr8(zs, nz, z0)
+            nz += 1
+        }
+        z0 += 1
+    }
+    y = 0
+    while y < 8 {
+        let x = 0
+        while x < 8 {
+            let sum = 0
+            let k = 0
+            while k < nz {
+                let z = rd8(zs, k)
+                sum += s32(rd32(MTMP, (y + z * 8) * 4)) * s16(rd16(MS, (x + z * 8) * 2))
+                k += 1
+            }
+            wr32(MBLK, (x + y * 8) * 4, u32((sum + 0xfff) >> 13))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn sat8(v) {
+    return imax(-128, imin(127, v))
+}
+
+# Y-blokken i MY på (xx, yy) i makroblokken → pixels i MOUT fra adressen base
+fn mdec_yuv(xx, yy, base, d24, signed, bit15) {
+    let y = 0
+    while y < 8 {
+        let x = 0
+        while x < 8 {
+            let ci = ((x + xx) >> 1) + ((y + yy) >> 1) * 8
+            let cr = s32(rd32(MCR, ci * 4))
+            let cb = s32(rd32(MCB, ci * 4))
+            let lum = s32(rd32(MY, (x + y * 8) * 4))
+            let r = sat8(lum + ((359 * cr) >> 8))
+            let g = sat8(lum + ((-88 * cb - 183 * cr) >> 8))
+            let b = sat8(lum + ((454 * cb) >> 8))
+            if not signed {
+                r += 128
+                g += 128
+                b += 128
+            }
+            let px = (x + xx) + (y + yy) * 16
+            if d24 {
+                let o = base + px * 3
+                wr8(MOUT, o, r & 255)
+                wr8(MOUT, o + 1, g & 255)
+                wr8(MOUT, o + 2, b & 255)
+            } else {
+                let c = ((r & 255) >> 3) | ((g & 255) >> 3) << 5 | ((b & 255) >> 3) << 10
+                if bit15 { c = c | 0x8000 }
+                wr16(MOUT, base + px * 2, c)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+# Kopiér MBLK → en af blokkene (MCR, MCB, MY)
+fn mdec_gem(til) {
+    copy_bytes(til, 0, MBLK, 0, 256)
+}
+
+# Hele kommando 1: MIN → MOUT
+fn mdec_decode() {
+    let dybde = (mdec_cmd >> 27) & 3          # 0 4-bit, 1 8-bit, 2 24-bit, 3 15-bit
+    let signed = (mdec_cmd & 0x4000000) != 0
+    let bit15 = (mdec_cmd & 0x2000000) != 0
+    mout_n = 0
+    mout_r = 0
+    let p = 0
+    if dybde >= 2 {
+        let mb = 512
+        if dybde == 2 { mb = 768 }
+        while p + 2 <= min_n and mout_n + mb <= bytes_len(MOUT) {
+            p = mdec_block(p, true)
+            mdec_gem(MCR)
+            p = mdec_block(p, true)
+            mdec_gem(MCB)
+            let k = 0
+            while k < 4 {
+                p = mdec_block(p, false)
+                mdec_gem(MY)
+                mdec_yuv((k & 1) * 8, (k >> 1) * 8, mout_n, dybde == 2, signed, bit15)
+                k += 1
+            }
+            mout_n += mb
+            mdec_film += 1
+            while p + 2 <= min_n and rd16(MIN, p) == 0xfe00 { p += 2 }
+        }
+    } else {
+        # sort/hvid: én Y-blok ad gangen → 8×8 pixels i 8 eller 4 bit
+        while p + 2 <= min_n and mout_n + 64 <= bytes_len(MOUT) {
+            p = mdec_block(p, false)
+            let i = 0
+            while i < 64 {
+                let v = sat8(s32(rd32(MBLK, i * 4)))
+                if not signed { v += 128 }
+                if dybde == 1 {
+                    wr8(MOUT, mout_n + i, v & 255)
+                } else if (i & 1) == 1 {
+                    let o = mout_n + (i >> 1)
+                    wr8(MOUT, o, rd8(MOUT, o) | ((v & 255) >> 4) << 4)
+                } else {
+                    wr8(MOUT, mout_n + (i >> 1), (v & 255) >> 4)
+                }
+                i += 1
+            }
+            if dybde == 1 { mout_n += 64 } else { mout_n += 32 }
+            while p + 2 <= min_n and rd16(MIN, p) == 0xfe00 { p += 2 }
+        }
+    }
+    min_n = 0
+}
+
+fn mdec_in(w) {
+    if mdec_left > 0 {
+        let c = mdec_cmd >> 29
+        if c == 1 {
+            if min_n + 4 <= bytes_len(MIN) {
+                wr32(MIN, min_n, w)
+                min_n += 4
+            }
+        } else if c == 2 {
+            # 64 (+64) bytes kvantisering, 4 pr. ord
+            let i = (16 + (mdec_cmd & 1) * 16 - mdec_left) * 4
+            wr32(MQ, i, w)
+        } else if c == 3 {
+            # 64 s16-værdier, 2 pr. ord; gemt ÷ 8 (mod 0 ligesom på konsollen)
+            let i = (32 - mdec_left) * 2
+            wr16(MS, i * 2, (s16(w & 0xffff) // 8) & 0xffff)
+            wr16(MS, (i + 1) * 2, (s16(w >> 16) // 8) & 0xffff)
+        }
+        mdec_left -= 1
+        if mdec_left == 0 and c == 1 { mdec_decode() }
+        return
+    }
+    mdec_cmd = w
+    let c = w >> 29
+    if c == 1 {
+        mdec_left = w & 0xffff                             # afkod: n ord data
+        min_n = 0
+        if mdec_left == 0 { mdec_decode() }
+    } else if c == 2 {
+        mdec_left = 16 + (w & 1) * 16                      # kvantiseringstabel
+    } else if c == 3 {
+        mdec_left = 32                                     # IDCT-tabel
+    }
+}
+
+fn mdec_out_word() {
+    if mout_r + 4 <= mout_n {
+        mout_r += 4
+        return rd32(MOUT, mout_r - 4)
+    }
+    return 0
+}
+
+fn mdec_status() {
+    let s = (mdec_left - 1) & 0xffff
+    let tom = mout_r >= mout_n
+    if tom { s = s | 0x80000000 }                          # ud-fifo tom
+    if mdec_left > 0 or not tom { s = s | 0x20000000 }     # optaget
+    if (mdec_ctrl & 0x40000000) != 0 { s = s | 0x10000000 } # vil have data ind
+    if (mdec_ctrl & 0x20000000) != 0 and not tom { s = s | 0x08000000 } # har data ud
+    s = s | ((mdec_cmd >> 2) & 0x07800000)                 # dybde, fortegn, bit 15
+    return s
+}
+
+fn mdec_wr(o, v) {
+    if o == 0x820 {
+        mdec_in(v)
+    } else {
+        if (v & 0x80000000) != 0 {                         # nulstil
+            mdec_left = 0
+            min_n = 0
+            mout_n = 0
+            mout_r = 0
+            mdec_cmd = 0
+        }
+        mdec_ctrl = v & 0x60000000
+    }
+}

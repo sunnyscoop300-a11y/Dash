@@ -6,6 +6,7 @@ use io;
 use os;
 use os::exec;
 use rt;
+use sys;
 use strings;
 use types::c;
 
@@ -102,23 +103,23 @@ fn spawn(sp: *spawnspec) (exec::process | spawn_err) = {
 	for (let a .. args) append(argv, c::fromstr(a)!)!;
 	append(argv, null)!;
 
-	match (rt::fork()) {
-	case let e: rt::errno => return e: int: spawn_err;
+	match (sys::fork()) {
+	case let e: sys::errno => return e: int: spawn_err;
 	case void =>
 		// the child: wire up stdin/stdout/stderr and become the program
 		for (let i = 0; i < 3; i += 1) {
 			if (sp.fds[i] >= 0 && sp.fds[i] != i) {
-				match (rt::dup2(sp.fds[i], i)) { case => void; };
+				match (sys::dup2(sp.fds[i], i)) { case => void; };
 			};
 		};
-		if (sp.detach) match (rt::setsid()) { case => void; };
-		if (sp.diewith) match (rt::prctl(rt::PR_SET_PDEATHSIG, 9, 0, 0, 0)) { case => void; };
+		if (sp.detach) match (sys::setsid()) { case => void; };
+		if (sp.diewith) match (sys::prctl(sys::PR_SET_PDEATHSIG, 9, 0, 0, 0)) { case => void; };
 		// execve kommer kun tilbage, hvis programmet ikke kunne startes
-		let _ = rt::execve(cpath: *const u8, argv: *[*]nullable *const u8,
+		let _ = sys::execve(cpath: *const u8, argv: *[*]nullable *const u8,
 			rt::envp: *[*]nullable *const u8);
-		rt::exit(127);
-	case let pid: rt::pid_t => return pid: exec::process;
+		sys::exit(127);
+	case let pid: sys::pid_t => return pid: exec::process;
 	};
 };
 
-fn spawn_strerror(e: spawn_err) const str = errors::strerror(errors::errno(e: rt::errno));
+fn spawn_strerror(e: spawn_err) const str = errors::strerror(errors::errno(e: sys::errno));

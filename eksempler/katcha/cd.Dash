@@ -1,0 +1,587 @@
+# katcha/cd.Dash — CD-drevet: kommandoer, sektorer, CD-lyd og .cue/.bin/.iso
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── CD-ROM ─────────────────────────
+# Skiven er et image: .cue (+ .bin), en rå .bin (2352 bytes/sektor) eller en
+# .iso (2048). Uden image melder drevet "låget er åbent".
+
+let disc_path = ""         # .bin/.iso med data-sporet
+let disc_secsize = 2352
+let disc_off = 24          # hvor de 2048 brugerbytes står i CD_RAW (MODE2: 24, MODE1: 16)
+let disc_tracks = 1
+let disc_sectors = 0       # antal sektorer (til GetTD)
+let CD_RAW = bytes(2352)   # sektoren, drevet sidst har læst
+let CD_DATA = bytes(2352)  # data-fifoen, CPU'en læser af
+let cd_dn = 0
+let cd_di = 0
+let CDR = bytes(16)        # svar-fifo
+let cd_rn = 0
+let cd_ri = 0
+let CDP = bytes(16)        # parametre
+let cd_pn = 0
+let cd_idx = 0
+let cd_ie = 0
+let cd_if = 0
+let cd_delay = 0           # cyklusser til første svar
+let cd_int = 0             # det svar, der venter
+let CDQ = bytes(16)
+let cd_qn = 0
+let cd_int2 = 0            # andet svar (fx efter Init og SeekL)
+let CDQ2 = bytes(16)
+let cd_q2n = 0
+let cd_mode = 0            # Setmode: 0x80 dobbelt fart, 0x20 hele sektoren
+let cd_loc = 0             # Setloc (LBA)
+let cd_loc_new = false
+let cd_lba = 0             # hvor læsehovedet er
+let cd_reading = false
+let cd_rtimer = 0
+let cd_motor = false
+let cd_fart = 4            # hurtig CD: ×1 er ægte PS1-tempo (F8 skifter)
+let cd_playing = false     # CD-lyd (CD-DA) spiller
+let cd_ptimer = 0
+let TRK = bytes(100 * 4)   # hvert spors første sektor (spor 1 = 0)
+let CDA = bytes(2352 * 16) # CD-lyd, der venter på at komme ud (16 sektorer)
+let cda_n = 0
+let cd_muted = false
+
+fn bcd(v) {
+    return (v // 10) * 16 + v % 10
+}
+
+fn unbcd(v) {
+    return (v >> 4) * 10 + (v & 15)
+}
+
+fn cd_stat() {
+    if disc_path == "" { return 0x10 }
+    let s = 0
+    if cd_motor { s = 0x02 }
+    if cd_reading { s = s | 0x20 }
+    if cd_playing { s = s | 0x80 }
+    return s
+}
+
+fn trk_start(t) {
+    if t < 1 or t > disc_tracks { return 0 }
+    return rd32(TRK, t * 4)
+}
+
+fn trk_end(t) {
+    if t >= disc_tracks { return disc_sectors }
+    return trk_start(t + 1)
+}
+
+# Sporet, en sektor ligger i
+fn trk_of(lba) {
+    let t = 1
+    while t < disc_tracks and lba >= trk_start(t + 1) { t += 1 }
+    return t
+}
+
+# Positionen som 8 svar-bytes: spor, index, relativ mm ss ff, absolut mm ss ff
+fn cd_pos(lba, first) {
+    let t = trk_of(lba)
+    let r = imax(lba - trk_start(t), 0)
+    let a = lba + 150
+    if first { cdq(bcd(t)) } else { cdq(cd_stat()) }
+    if first { cdq(1) } else { cdq(bcd(t)) }
+    if first {
+        cdq(bcd(r // 4500))
+        cdq(bcd((r // 75) % 60))
+        cdq(bcd(r % 75))
+    } else {
+        cdq(1)
+    }
+    cdq(bcd(a // 4500))
+    cdq(bcd((a // 75) % 60))
+    cdq(bcd(a % 75))
+    if not first {
+        cdq(0)
+        cdq(0)
+    }
+}
+
+# Læs sektor lba ind i CD_RAW (rå 2352 bytes, også for .iso).
+fn disc_sector(lba) {
+    fill_bytes(CD_RAW, 0, 2352, 0)
+    if disc_path == "" or lba < 0 { return }
+    if disc_secsize == 2048 {
+        read_into(CD_RAW, 24, disc_path, lba * 2048, 2048)
+        let a = lba + 150
+        wr8(CD_RAW, 12, bcd(a // 4500))
+        wr8(CD_RAW, 13, bcd((a // 75) % 60))
+        wr8(CD_RAW, 14, bcd(a % 75))
+        wr8(CD_RAW, 15, 2)
+    } else {
+        read_into(CD_RAW, 0, disc_path, lba * 2352, 2352)
+    }
+}
+
+# De 2048 brugerbytes fra sektor lba → buf på adressen off.
+fn disc_read(lba, buf, off) {
+    disc_sector(lba)
+    copy_bytes(buf, off, CD_RAW, disc_off, 2048)
+}
+
+# Svar nr. 1 og 2: kø dem op byte for byte.
+fn cdq(b) {
+    wr8(CDQ, cd_qn, b)
+    cd_qn += 1
+}
+
+fn cdq2(b) {
+    wr8(CDQ2, cd_q2n, b)
+    cd_q2n += 1
+}
+
+fn cd_first(i, ventetid) {
+    cd_int = i
+    cd_qn = 0
+    cd_delay = ventetid
+}
+
+fn cd_second(i) {
+    cd_int2 = i
+    cd_q2n = 0
+}
+
+fn cd_param(i) {
+    if i < cd_pn { return rd8(CDP, i) }
+    return 0
+}
+
+fn cd_command(c) {
+    if log_on { parr.err("CD   kommando {c:02x}  param {cd_pn}  lba {cd_lba}") }
+    cd_int2 = 0
+    let nodisc = disc_path == ""
+    if c != 0x01 and c != 0x19 and c != 0x0a and not nodisc { cd_motor = true }
+    if c == 0x01 {                                  # Getstat
+        cd_first(3, 20000)
+        cdq(cd_stat())
+    } else if c == 0x02 {                           # Setloc mm ss ff
+        cd_loc = (unbcd(cd_param(0)) * 60 + unbcd(cd_param(1))) * 75 + unbcd(cd_param(2)) - 150
+        cd_loc_new = true
+        cd_first(3, 20000)
+        cdq(cd_stat())
+    } else if c == 0x06 or c == 0x1b {              # ReadN / ReadS
+        if nodisc {
+            cd_first(5, 20000)
+            cdq(0x11)
+            cdq(0x80)
+        } else {
+            if cd_loc_new {
+                cd_lba = cd_loc
+                cd_loc_new = false
+            }
+            cd_reading = true
+            cd_playing = false
+            cd_rtimer = 200000 // cd_fart
+            cd_first(3, 20000)
+            cdq(cd_stat())
+        }
+    } else if c == 0x09 {                           # Pause
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        cd_reading = false
+        cd_playing = false
+        cd_second(2)
+        cdq2(cd_stat())
+    } else if c == 0x0a {                           # Init
+        cd_mode = 0
+        cd_reading = false
+        cd_playing = false
+        cd_muted = false
+        cd_motor = not nodisc
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        cd_second(2)
+        cdq2(cd_stat())
+    } else if c == 0x0e {                           # Setmode
+        cd_mode = cd_param(0)
+        cd_first(3, 20000)
+        cdq(cd_stat())
+    } else if c == 0x15 or c == 0x16 {              # SeekL / SeekP
+        cd_reading = false
+        cd_playing = false
+        cd_lba = cd_loc
+        cd_loc_new = false
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        cd_second(2)
+        cdq2(cd_stat())
+    } else if c == 0x10 {                           # GetlocL: hovedet af sidste sektor
+        cd_first(3, 20000)
+        let i = 12
+        while i < 20 {
+            cdq(rd8(CD_RAW, i))
+            i += 1
+        }
+    } else if c == 0x11 {                           # GetlocP
+        cd_first(3, 20000)
+        cd_pos(imax(cd_lba, 0), true)
+    } else if c == 0x13 {                           # GetTN
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        cdq(1)
+        cdq(bcd(disc_tracks))
+    } else if c == 0x14 {                           # GetTD
+        let t = unbcd(cd_param(0))
+        let a = trk_start(t) + 150
+        if t == 0 or t > disc_tracks { a = disc_sectors + 150 }
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        cdq(bcd(a // 4500))
+        cdq(bcd((a // 75) % 60))
+    } else if c == 0x19 {                           # Test
+        cd_first(3, 20000)
+        if cd_param(0) == 0x20 {
+            cdq(0x94)
+            cdq(0x09)
+            cdq(0x19)
+            cdq(0xc0)
+        } else {
+            cdq(cd_stat())
+        }
+    } else if c == 0x1a {                           # GetID
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        if nodisc {
+            cd_second(5)
+            cdq2(0x08)
+            cdq2(0x40)
+            let k = 0
+            while k < 6 {
+                cdq2(0)
+                k += 1
+            }
+        } else {
+            cd_second(2)
+            cdq2(0x02)
+            cdq2(0x00)
+            cdq2(0x20)
+            cdq2(0x00)
+            cdq2(0x53)      # "SCEA"
+            cdq2(0x43)
+            cdq2(0x45)
+            cdq2(0x41)
+        }
+    } else if c == 0x1e {                           # ReadTOC
+        cd_first(3, 20000)
+        cdq(cd_stat())
+        cd_second(2)
+        cdq2(cd_stat())
+    } else if c == 0x03 and not nodisc {            # Play: CD-lyd
+        let t = 0
+        if cd_pn > 0 { t = unbcd(cd_param(0)) }
+        if t > 0 and t <= disc_tracks {
+            cd_lba = trk_start(t)
+        } else if cd_loc_new {
+            cd_lba = cd_loc
+        }
+        cd_loc_new = false
+        cd_reading = false
+        cd_playing = true
+        cd_ptimer = 451584
+        cd_first(3, 20000)
+        cdq(cd_stat())
+    } else if c == 0x0d {                           # Setfilter fil kanal
+        cd_ffile = cd_param(0)
+        cd_fchan = cd_param(1)
+        cd_first(3, 20000)
+        cdq(cd_stat())
+    } else if c == 0x03 or c == 0x07 or c == 0x08 or c == 0x0b or c == 0x0c or c == 0x12 {
+        if c == 0x08 {
+            cd_reading = false
+            cd_playing = false
+            cd_motor = false
+        }
+        if c == 0x0b { cd_muted = true }
+        if c == 0x0c { cd_muted = false }
+        cd_first(3, 20000)                          # Play, Standby, Stop, Mute, Demute, Setfilter, SetSession
+        cdq(cd_stat())
+    } else {
+        cd_first(5, 20000)                          # ukendt kommando
+        cdq(cd_stat() | 1)
+        cdq(0x40)
+    }
+    cd_pn = 0
+}
+
+fn cd_deliver() {
+    cd_if = cd_int
+    let i = 0
+    while i < cd_qn {
+        wr8(CDR, i, rd8(CDQ, i))
+        i += 1
+    }
+    cd_rn = cd_qn
+    cd_ri = 0
+    cd_int = 0
+    if (cd_if & cd_ie) != 0 { irq(2) }
+}
+
+# Næste sektor er læst: INT1, når CPU'en har kvitteret for det forrige svar.
+# Setfilter: kun XA-lyd fra denne fil og kanal (når Setmode har bit 0x08)
+let cd_ffile = 0
+let cd_fchan = 0
+
+fn cd_sector_ready() {
+    disc_sector(cd_lba)
+    cd_lba += 1
+    # XA-lyd (Setmode 0x40): lydsektorer går til lydchippen, ikke til CPU'en
+    if (cd_mode & 0x40) != 0 and disc_secsize == 2352 and (rd8(CD_RAW, 18) & 0x04) != 0 {
+        let match_ok = true
+        if (cd_mode & 0x08) != 0 {
+            match_ok = rd8(CD_RAW, 16) == cd_ffile and rd8(CD_RAW, 17) == cd_fchan
+        }
+        if match_ok and not cd_muted { xa_decode() }
+        return
+    }
+    cd_if = 1
+    wr8(CDR, 0, cd_stat())
+    cd_rn = 1
+    cd_ri = 0
+    if (cd_if & cd_ie) != 0 { irq(2) }
+}
+
+# Under afspilning: én sektor pr. 1/75 s, rapport (INT1) hver 10. sektor
+# hvis Setmode har slået Report til, og autopause (INT4) ved sporets slutning.
+fn cd_play_tick(cyc) {
+    cd_ptimer -= cyc
+    if cd_ptimer > 0 { return }
+    cd_ptimer += 451584
+    if (cd_mode & 0x80) != 0 { cd_ptimer = 225792 }
+    let t = trk_of(cd_lba)
+    # lyden: 588 stereo-samples pr. sektor, 75 sektorer i sekundet = 44100 Hz
+    if not cd_muted and disc_secsize == 2352 and t > 1 {
+        read_into(CDA, 0, disc_path, cd_lba * 2352, 2352)
+        cd_audio_push(CDA, 0)
+    }
+    cd_lba += 1
+    if cd_lba >= trk_end(t) and (cd_mode & 0x02) != 0 {
+        cd_playing = false
+        if cd_if == 0 and cd_int == 0 {
+            cd_first(4, 1)
+            cdq(cd_stat())
+        }
+        return
+    }
+    if cd_lba >= disc_sectors {
+        cd_playing = false
+        return
+    }
+    if (cd_mode & 0x04) != 0 and cd_lba % 10 == 0 and cd_if == 0 and cd_int == 0 {
+        cd_if = 1
+        cd_qn = 0
+        cd_pos(cd_lba, false)
+        let i = 0
+        while i < cd_qn {
+            wr8(CDR, i, rd8(CDQ, i))
+            i += 1
+        }
+        cd_rn = cd_qn
+        cd_ri = 0
+        cd_qn = 0
+        if (cd_if & cd_ie) != 0 { irq(2) }
+    }
+}
+
+fn cd_tick(cyc) {
+    if cd_playing { cd_play_tick(cyc) }
+    if cd_delay > 0 {
+        cd_delay -= cyc
+        if cd_delay <= 0 and cd_int != 0 and cd_if == 0 { cd_deliver() }
+        if cd_delay <= 0 and cd_int != 0 { cd_delay = 1 }    # vent på kvittering
+    }
+    if cd_reading {
+        cd_rtimer -= cyc
+        if cd_rtimer <= 0 {
+            if cd_if == 0 and cd_int == 0 {
+                cd_sector_ready()
+                # 75 sektorer i sekundet, 150 med dobbelt fart (÷ hurtig CD)
+                # XA-lyd skal komme i ægte tempo, ellers løber musikken løbsk
+                let fart = cd_fart
+                if (cd_mode & 0x40) != 0 { fart = 1 }
+                cd_rtimer = 451584 // fart
+                if (cd_mode & 0x80) != 0 { cd_rtimer = 225792 // fart }
+            } else {
+                cd_rtimer = 1000
+            }
+        }
+    }
+}
+
+fn cd_data_byte() {
+    if cd_di < cd_dn {
+        cd_di += 1
+        return rd8(CD_DATA, cd_di - 1)
+    }
+    return 0
+}
+
+fn cd_data_word() {
+    let a = cd_data_byte()
+    let b = cd_data_byte()
+    let c = cd_data_byte()
+    let d = cd_data_byte()
+    return a | b << 8 | c << 16 | d << 24
+}
+
+fn cd_rd(o) {
+    if o == 0 {
+        let s = cd_idx | 0x10
+        if cd_pn == 0 { s = s | 0x08 }
+        if cd_ri < cd_rn { s = s | 0x20 }
+        if cd_di < cd_dn { s = s | 0x40 }
+        return s
+    }
+    if o == 1 {
+        if cd_ri < cd_rn {
+            cd_ri += 1
+            return rd8(CDR, cd_ri - 1)
+        }
+        return 0
+    }
+    if o == 2 { return cd_data_byte() }
+    if o == 3 {
+        if (cd_idx & 1) == 0 { return cd_ie | 0xe0 }
+        return cd_if | 0xe0
+    }
+    return 0
+}
+
+fn cd_wr(o, v) {
+    if o == 0 {
+        cd_idx = v & 3
+    } else if o == 1 and cd_idx == 0 {
+        cd_command(v)
+    } else if o == 2 and cd_idx == 0 {
+        if cd_pn < 16 {
+            wr8(CDP, cd_pn, v)
+            cd_pn += 1
+        }
+    } else if o == 2 and cd_idx == 1 {
+        cd_ie = v & 0x1f
+    } else if o == 3 and cd_idx == 0 {
+        # Request: læg sektoren i data-fifoen (hele 0x924 eller 0x800 bytes)
+        if (v & 0x80) != 0 {
+            if cd_di >= cd_dn {
+                if (cd_mode & 0x20) != 0 {
+                    copy_bytes(CD_DATA, 0, CD_RAW, 12, 0x924)
+                    cd_dn = 0x924
+                } else {
+                    copy_bytes(CD_DATA, 0, CD_RAW, disc_off, 0x800)
+                    cd_dn = 0x800
+                }
+                cd_di = 0
+            }
+        } else {
+            cd_dn = 0
+            cd_di = 0
+        }
+    } else if o == 3 and cd_idx == 1 {
+        cd_if = cd_if & ~(v & 0x1f)
+        if (v & 0x40) != 0 { cd_pn = 0 }
+        if cd_if == 0 and cd_int2 != 0 {
+            cd_int = cd_int2
+            let i = 0
+            while i < cd_q2n {
+                wr8(CDQ, i, rd8(CDQ2, i))
+                i += 1
+            }
+            cd_qn = cd_q2n
+            cd_int2 = 0
+            cd_delay = 50000
+        }
+    }
+}
+
+fn ikke_tom(x) {
+    return x != ""
+}
+
+# .cue: find .bin-filen og sporets type. Andre filer bruges direkte.
+fn disc_open(path) {
+    let p = path
+    disc_secsize = 2352
+    disc_off = 24
+    disc_tracks = 1
+    if p.lower().ends_with(".cue") {
+        let spor = 0
+        let fil = ""
+        for line in read(p).lines() {
+            let l = line.trim()
+            let u = l.upper()
+            if u.starts_with("FILE") and fil == "" {
+                let dele = l.split("\"")
+                if dele.len >= 3 {
+                    fil = dele[1]
+                } else {
+                    # FILE navn.bin BINARY (uden anførselstegn)
+                    let ord = l.split(" ").filter(ikke_tom)
+                    if ord.len >= 2 { fil = ord[1] }
+                }
+                # en Windows-sti: kun filnavnet
+                let w = fil.replace("\\", "/").split("/")
+                fil = w[w.len - 1]
+            }
+            if u.starts_with("INDEX") and spor >= 1 and spor < 100 {
+                let ord = l.split(" ").filter(ikke_tom)
+                if ord.len >= 3 and int(ord[1]) == 1 {
+                    let tid = ord[2].split(":")
+                    if tid.len == 3 {
+                        wr32(TRK, spor * 4, (int(tid[0]) * 60 + int(tid[1])) * 75 + int(tid[2]))
+                    }
+                }
+            }
+            if u.starts_with("TRACK") {
+                spor += 1
+                if spor == 1 {
+                    if u.contains("MODE1/2048") or u.contains("MODE2/2048") {
+                        disc_secsize = 2048
+                    } else if u.contains("MODE1/2352") {
+                        disc_off = 16
+                    }
+                }
+            }
+        }
+        disc_tracks = imax(spor, 1)
+        let mappe = p.dir
+        let cue_stem = p.stem
+        p = mappe + "/" + fil
+        if fil == "" or not exists(p) {
+            # store/små bogstaver: PENGUINS.bin ≠ penguins.bin på Linux
+            p = ""
+            for f in glob(mappe + "/*") {
+                if fil != "" and f.name.lower() == fil.lower() { p = f }
+            }
+            # ellers .bin-filen med samme navn som .cue'en
+            if p == "" {
+                for f in glob(mappe + "/*") {
+                    if f.stem.lower() == cue_stem.lower() and f.ext.lower() == ".bin" { p = f }
+                }
+            }
+            if p == "" {
+                parr.err("💀 KATCHA: .cue'en peger på", fil, "— den findes ikke i", mappe)
+                return false
+            }
+        }
+    } else if p.lower().ends_with(".iso") {
+        disc_secsize = 2048
+    }
+    if not exists(p) {
+        parr.err("💀 KATCHA: kan ikke finde", p)
+        return false
+    }
+    disc_path = p
+    # størrelsen: halvér, til vi rammer slutningen (ingen stat-kommando)
+    let lo2 = 0
+    let hi2 = 1
+    while read_into(CD_RAW, 0, p, hi2 * disc_secsize, 1) == 1 { hi2 = hi2 * 2 }
+    while hi2 - lo2 > 1 {
+        let m = (lo2 + hi2) // 2
+        if read_into(CD_RAW, 0, p, m * disc_secsize, 1) == 1 { lo2 = m } else { hi2 = m }
+    }
+    disc_sectors = hi2
+    return true
+}

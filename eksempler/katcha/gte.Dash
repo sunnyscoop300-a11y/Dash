@@ -1,0 +1,454 @@
+# katcha/gte.Dash — GTE'en (COP2): 3D-regnemaskinen
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── GTE (COP2): 3D-regnemaskinen ─────────────────────────
+# Data-registre 0-31 og kontrol-registre 32-63 i GTE (som 32-bit ord).
+# Formlerne følger psx-spx: fast-punkt med 12 bits brøk, mætning og FLAG.
+
+let gflag = 0
+let gsf = 12
+let glm = false
+let UNR = bytes(257)
+
+fn unr_init() {
+    let i = 0
+    while i < 257 {
+        wr8(UNR, i, imax(0, (0x40000 // (i + 0x100) + 1) // 2 - 0x101))
+        i += 1
+    }
+}
+unr_init()
+
+fn gd(i) {
+    return rd32(GTE, i * 4)
+}
+
+fn gc(i) {
+    return rd32(GTE, 128 + i * 4)
+}
+
+fn gset(i, v) {
+    wr32(GTE, i * 4, v)
+}
+
+fn lo16(w) {
+    return s16(w & 0xffff)
+}
+
+fn hi16(w) {
+    return s16(w >> 16)
+}
+
+fn gir(i) {
+    return s16(gd(8 + i))
+}
+
+# MFC2/SWC2: læs et data-register med fortegn og spejlinger
+fn gte_rd(r) {
+    if r == 1 or r == 3 or r == 5 or (r >= 8 and r <= 11) { return u32(s16(gd(r))) }
+    if r == 7 or (r >= 16 and r <= 19) { return gd(r) & 0xffff }
+    if r == 15 { return gd(14) }
+    if r == 28 or r == 29 {
+        let rr = imin(imax(gir(1) >> 7, 0), 31)
+        let gg = imin(imax(gir(2) >> 7, 0), 31)
+        let bb = imin(imax(gir(3) >> 7, 0), 31)
+        return rr | gg << 5 | bb << 10
+    }
+    if r == 31 {
+        let v = gd(30)
+        if (v & 0x80000000) != 0 { v = u32(~v) }
+        let n = 0
+        while n < 32 and (v & (0x80000000 >> n)) == 0 { n += 1 }
+        return n
+    }
+    return gd(r)
+}
+
+# MTC2/LWC2
+fn gte_wr(r, v) {
+    if r == 15 {
+        gset(12, gd(13))
+        gset(13, gd(14))
+        gset(14, v)
+    } else if r == 28 {
+        gset(9, (v & 0x1f) * 0x80)
+        gset(10, ((v >> 5) & 0x1f) * 0x80)
+        gset(11, ((v >> 10) & 0x1f) * 0x80)
+    } else if r == 29 or r == 31 {
+        return
+    } else {
+        gset(r, v)
+    }
+}
+
+# CFC2
+fn gte_crd(r) {
+    if r == 4 or r == 12 or r == 20 or r == 26 or r == 27 or r == 29 or r == 30 { return u32(s16(gc(r))) }
+    return gc(r)
+}
+
+# CTC2
+fn gte_cwr(r, v) {
+    if r == 31 {
+        v = v & 0x7ffff000
+        if (v & 0x7f87e000) != 0 { v = v | 0x80000000 }
+    }
+    wr32(GTE, 128 + r * 4, v)
+}
+
+# matrix m (0 rotation, 1 lys, 2 farve), element k = række*3 + søjle
+fn mel(m, k) {
+    let w = gc(m * 8 + k // 2)
+    if k % 2 == 0 { return lo16(w) }
+    return hi16(w)
+}
+
+# MAC1-3: 44-bit-tjek, skift og gem (32 bit). Giver den skiftede værdi.
+fn smac(i, v) {
+    if v > 0x7ffffffffff { gflag = gflag | (1 << (31 - i)) }
+    if v < -0x80000000000 { gflag = gflag | (1 << (28 - i)) }
+    v = ((v << 20) >> 20) >> gsf
+    gset(24 + i, u32(v))
+    return s32(u32(v))
+}
+
+fn smac0(v) {
+    if v > 0x7fffffff { gflag = gflag | 0x10000 }
+    if v < -0x80000000 { gflag = gflag | 0x8000 }
+    gset(24, u32(v))
+    return v
+}
+
+# IR1-3 med mætning (lm: 0..7fff i stedet for -8000..7fff)
+fn sir(i, v, lm) {
+    let lo = -0x8000
+    if lm { lo = 0 }
+    if v < lo {
+        v = lo
+        gflag = gflag | (1 << (25 - i))
+    } else if v > 0x7fff {
+        v = 0x7fff
+        gflag = gflag | (1 << (25 - i))
+    }
+    gset(8 + i, u32(v))
+}
+
+fn sir0(v) {
+    if v < 0 {
+        v = 0
+        gflag = gflag | 0x1000
+    } else if v > 0x1000 {
+        v = 0x1000
+        gflag = gflag | 0x1000
+    }
+    gset(8, v)
+}
+
+fn push_sz(v) {
+    if v < 0 {
+        v = 0
+        gflag = gflag | 0x40000
+    } else if v > 0xffff {
+        v = 0xffff
+        gflag = gflag | 0x40000
+    }
+    gset(16, gd(17))
+    gset(17, gd(18))
+    gset(18, gd(19))
+    gset(19, v)
+}
+
+fn push_sxy(x, y) {
+    if x < -0x400 {
+        x = -0x400
+        gflag = gflag | 0x4000
+    } else if x > 0x3ff {
+        x = 0x3ff
+        gflag = gflag | 0x4000
+    }
+    if y < -0x400 {
+        y = -0x400
+        gflag = gflag | 0x2000
+    } else if y > 0x3ff {
+        y = 0x3ff
+        gflag = gflag | 0x2000
+    }
+    gset(12, gd(13))
+    gset(13, gd(14))
+    gset(14, (x & 0xffff) | (y & 0xffff) << 16)
+}
+
+fn col_sat(v, bit) {
+    if v < 0 {
+        gflag = gflag | (1 << bit)
+        return 0
+    }
+    if v > 255 {
+        gflag = gflag | (1 << bit)
+        return 255
+    }
+    return v
+}
+
+# Farve-fifo: MAC1-3 / 16 → RGB2
+fn push_rgb() {
+    let r = col_sat(s32(gd(25)) >> 4, 21)
+    let g = col_sat(s32(gd(26)) >> 4, 20)
+    let b = col_sat(s32(gd(27)) >> 4, 19)
+    gset(20, gd(21))
+    gset(21, gd(22))
+    gset(22, r | g << 8 | b << 16 | (gd(6) & 0xff000000))
+}
+
+# H / SZ3 med Sonys Newton-Raphson-division
+fn unr_div(h, z) {
+    if h >= z * 2 {
+        gflag = gflag | 0x20000
+        return 0x1ffff
+    }
+    let s = 0
+    while s < 16 and (z & (0x8000 >> s)) == 0 { s += 1 }
+    let n = h << s
+    let d = z << s
+    let u = rd8(UNR, (d - 0x7fc0) >> 7) + 0x101
+    d = (0x2000080 - d * u) >> 8
+    d = (0x0000080 + d * u) >> 8
+    return imin(0x1ffff, (n * d + 0x8000) >> 16)
+}
+
+fn rtp(v, last) {
+    let vx = lo16(gd(v * 2))
+    let vy = hi16(gd(v * 2))
+    let vz = lo16(gd(v * 2 + 1))
+    let m1 = s32(gc(5)) * 0x1000 + mel(0, 0) * vx + mel(0, 1) * vy + mel(0, 2) * vz
+    let m2 = s32(gc(6)) * 0x1000 + mel(0, 3) * vx + mel(0, 4) * vy + mel(0, 5) * vz
+    let m3 = s32(gc(7)) * 0x1000 + mel(0, 6) * vx + mel(0, 7) * vy + mel(0, 8) * vz
+    sir(1, smac(1, m1), glm)
+    sir(2, smac(2, m2), glm)
+    sir(3, smac(3, m3), glm)
+    push_sz(((m3 << 20) >> 20) >> 12)
+    let div = unr_div(gc(26) & 0xffff, gd(19))
+    let sx = smac0(div * gir(1) + s32(gc(24))) >> 16
+    let sy = smac0(div * gir(2) + s32(gc(25))) >> 16
+    push_sxy(sx, sy)
+    if last { sir0(smac0(div * s16(gc(27)) + s32(gc(28))) >> 12) }
+}
+
+# MAC = (vec << 12 + matrix · v) >> sf, IR med mætning
+fn mvm(m, x, y, z, tx, ty, tz) {
+    sir(1, smac(1, tx * 0x1000 + mel(m, 0) * x + mel(m, 1) * y + mel(m, 2) * z), glm)
+    sir(2, smac(2, ty * 0x1000 + mel(m, 3) * x + mel(m, 4) * y + mel(m, 5) * z), glm)
+    sir(3, smac(3, tz * 0x1000 + mel(m, 6) * x + mel(m, 7) * y + mel(m, 8) * z), glm)
+}
+
+# Dybde-tåge: MAC (på 12-bit-skala) blandes med far-colour efter IR0
+fn depth_cue(m1, m2, m3) {
+    let i0 = gir(0)
+    let a1 = s32(gc(21)) * 0x1000 - m1
+    let a2 = s32(gc(22)) * 0x1000 - m2
+    let a3 = s32(gc(23)) * 0x1000 - m3
+    sir(1, smac(1, a1), false)
+    sir(2, smac(2, a2), false)
+    sir(3, smac(3, a3), false)
+    sir(1, smac(1, gir(1) * i0 + m1), glm)
+    sir(2, smac(2, gir(2) * i0 + m2), glm)
+    sir(3, smac(3, gir(3) * i0 + m3), glm)
+}
+
+fn rgbc_r() {
+    return gd(6) & 255
+}
+
+fn rgbc_g() {
+    return (gd(6) >> 8) & 255
+}
+
+fn rgbc_b() {
+    return (gd(6) >> 16) & 255
+}
+
+# lys: normal · lysmatrix → IR, så baggrundsfarve + farvematrix · IR → IR
+fn light(v) {
+    mvm(1, lo16(gd(v * 2)), hi16(gd(v * 2)), lo16(gd(v * 2 + 1)), 0, 0, 0)
+    mvm(2, gir(1), gir(2), gir(3), s32(gc(13)), s32(gc(14)), s32(gc(15)))
+}
+
+# kind: 0 NCS · 1 NCC · 2 NCD
+fn nc(v, kind) {
+    light(v)
+    if kind == 0 {
+        push_rgb()
+        return
+    }
+    let m1 = (rgbc_r() * gir(1)) << 4
+    let m2 = (rgbc_g() * gir(2)) << 4
+    let m3 = (rgbc_b() * gir(3)) << 4
+    if kind == 2 {
+        depth_cue(m1, m2, m3)
+    } else {
+        sir(1, smac(1, m1), glm)
+        sir(2, smac(2, m2), glm)
+        sir(3, smac(3, m3), glm)
+    }
+    push_rgb()
+}
+
+fn gte_cmd(c) {
+    if log_on { wr32(GTEH, (c & 63) * 4, rd32(GTEH, (c & 63) * 4) + 1) }
+    gflag = 0
+    gsf = 0
+    if (c & 0x80000) != 0 { gsf = 12 }
+    glm = (c & 0x400) != 0
+    let f = c & 0x3f
+    match f {
+        0x01 => {   # RTPS
+            rtp(0, true)
+        }
+        0x30 => {   # RTPT
+            rtp(0, false)
+            rtp(1, false)
+            rtp(2, true)
+        }
+        0x06 => {   # NCLIP
+            let x0 = lo16(gd(12))
+            let y0 = hi16(gd(12))
+            let x1 = lo16(gd(13))
+            let y1 = hi16(gd(13))
+            let x2 = lo16(gd(14))
+            let y2 = hi16(gd(14))
+            smac0(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1)
+        }
+        0x2d, 0x2e => {   # AVSZ3 / AVSZ4
+            let m = 0
+            if f == 0x2d {
+                m = s16(gc(29)) * ((gd(17) & 0xffff) + (gd(18) & 0xffff) + (gd(19) & 0xffff))
+            } else {
+                m = s16(gc(30)) * ((gd(16) & 0xffff) + (gd(17) & 0xffff) + (gd(18) & 0xffff) + (gd(19) & 0xffff))
+            }
+            smac0(m)
+            let o = m >> 12
+            if o < 0 {
+                o = 0
+                gflag = gflag | 0x40000
+            } else if o > 0xffff {
+                o = 0xffff
+                gflag = gflag | 0x40000
+            }
+            gset(7, o)
+        }
+        0x12 => {   # MVMVA
+            let mx = (c >> 17) & 3
+            let vv = (c >> 15) & 3
+            let cv = (c >> 13) & 3
+            let x = gir(1)
+            let y = gir(2)
+            let z = gir(3)
+            if vv < 3 {
+                x = lo16(gd(vv * 2))
+                y = hi16(gd(vv * 2))
+                z = lo16(gd(vv * 2 + 1))
+            }
+            let tx = 0
+            let ty = 0
+            let tz = 0
+            if cv < 3 {
+                let b = 5 + cv * 8
+                tx = s32(gc(b))
+                ty = s32(gc(b + 1))
+                tz = s32(gc(b + 2))
+            }
+            mvm(imin(mx, 2), x, y, z, tx, ty, tz)
+        }
+        0x28 => {   # SQR
+            sir(1, smac(1, gir(1) * gir(1)), glm)
+            sir(2, smac(2, gir(2) * gir(2)), glm)
+            sir(3, smac(3, gir(3) * gir(3)), glm)
+        }
+        0x0c => {   # OP
+            let d1 = mel(0, 0)
+            let d2 = mel(0, 4)
+            let d3 = mel(0, 8)
+            let i1 = gir(1)
+            let i2 = gir(2)
+            let i3 = gir(3)
+            sir(1, smac(1, i3 * d2 - i2 * d3), glm)
+            sir(2, smac(2, i1 * d3 - i3 * d1), glm)
+            sir(3, smac(3, i2 * d1 - i1 * d2), glm)
+        }
+        0x1e => {
+            nc(0, 0)                                           # NCS
+        }
+        0x20 => {
+            nc(0, 0)                                           # NCT
+            nc(1, 0)
+            nc(2, 0)
+        }
+        0x1b => {
+            nc(0, 1)                                           # NCCS
+        }
+        0x3f => {
+            nc(0, 1)                                           # NCCT
+            nc(1, 1)
+            nc(2, 1)
+        }
+        0x13 => {
+            nc(0, 2)                                           # NCDS
+        }
+        0x16 => {
+            nc(0, 2)                                           # NCDT
+            nc(1, 2)
+            nc(2, 2)
+        }
+        0x1c, 0x14 => {   # CC / CDP
+            mvm(2, gir(1), gir(2), gir(3), s32(gc(13)), s32(gc(14)), s32(gc(15)))
+            let m1 = (rgbc_r() * gir(1)) << 4
+            let m2 = (rgbc_g() * gir(2)) << 4
+            let m3 = (rgbc_b() * gir(3)) << 4
+            if f == 0x14 {
+                depth_cue(m1, m2, m3)
+            } else {
+                sir(1, smac(1, m1), glm)
+                sir(2, smac(2, m2), glm)
+                sir(3, smac(3, m3), glm)
+            }
+            push_rgb()
+        }
+        0x10 => {   # DPCS
+            depth_cue(rgbc_r() << 16, rgbc_g() << 16, rgbc_b() << 16)
+            push_rgb()
+        }
+        0x2a => {   # DPCT
+            let k = 0
+            while k < 3 {
+                let w = gd(20)
+                depth_cue((w & 255) << 16, ((w >> 8) & 255) << 16, ((w >> 16) & 255) << 16)
+                push_rgb()
+                k += 1
+            }
+        }
+        0x11 => {   # INTPL
+            depth_cue(gir(1) << 12, gir(2) << 12, gir(3) << 12)
+            push_rgb()
+        }
+        0x29 => {   # DCPL
+            depth_cue((rgbc_r() * gir(1)) << 4, (rgbc_g() * gir(2)) << 4, (rgbc_b() * gir(3)) << 4)
+            push_rgb()
+        }
+        0x3d => {   # GPF
+            let i0 = gir(0)
+            sir(1, smac(1, i0 * gir(1)), glm)
+            sir(2, smac(2, i0 * gir(2)), glm)
+            sir(3, smac(3, i0 * gir(3)), glm)
+            push_rgb()
+        }
+        0x3e => {   # GPL
+            let i0 = gir(0)
+            sir(1, smac(1, (s32(gd(25)) << gsf) + i0 * gir(1)), glm)
+            sir(2, smac(2, (s32(gd(26)) << gsf) + i0 * gir(2)), glm)
+            sir(3, smac(3, (s32(gd(27)) << gsf) + i0 * gir(3)), glm)
+            push_rgb()
+        }
+    }
+    if (gflag & 0x7f87e000) != 0 { gflag = gflag | 0x80000000 }
+    wr32(GTE, 128 + 31 * 4, gflag)
+}

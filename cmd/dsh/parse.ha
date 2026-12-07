@@ -218,6 +218,24 @@ fn statement(p: *parser) (stmt | failed) = {
 			next(p);
 			return match_rest(p, line)?;
 		};
+		// splash x in liste { … }: Dash løber hen over vandet 🌊 — en parallel
+		// løkke med én løber pr. CPU-kerne (ligesom "for … parallel N")
+		if (t.val == "splash" && nx.kind == tkind::IDENT && nx.line == t.line) {
+			const nx2 = peek(p, 2);
+			if (nx2.kind == tkind::KW && nx2.val == "in") {
+				next(p);
+				const v = expect_ident(p)?;
+				expect(p, "in")?;
+				const it = pexpr(p)?;
+				// 0 = én løber pr. kerne
+				let par: nullable *expr = mk(0: e_num);
+				if (at(p, "parallel")) {
+					next(p);
+					par = pexpr(p)?;
+				};
+				return s_for { var = v, it = it, par = par, body = block(p)?, line = line };
+			};
+		};
 		if (is_assign(nx)) {
 			next(p);
 			const op = next(p).val;

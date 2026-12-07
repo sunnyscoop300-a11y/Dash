@@ -626,6 +626,7 @@ const HJAELP: [_](str, str) = [
 	("try", "try kommando — må fejle; $status har exitkoden"),
 	("fail", "fail \"besked\" — stop scriptet med en fejl"),
 	("parallel", "for … in … parallel N — N løbere ad gangen"),
+	("splash", "splash x in liste { … } — parallel løkke, én løber pr. CPU-kerne 🌊"),
 	("match", "match x { 1, 2 => … \n \"a\" => { … } \n _ => … } — vælg en gren efter værdien"),
 	("import", "import \"fil.Dash\" — tag fn'er og variabler med fra en anden .Dash-fil"),
 	("sprint", "sprint navn / sprint \"sti\" — Dash Parrs import 💨: henter navn.Dash ved siden af scriptet eller i ~/.local/share/dash/lib"),

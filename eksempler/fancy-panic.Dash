@@ -1,0 +1,1530 @@
+#!/usr/bin/env violet-run
+# fancy-panic.Dash — FANCY PANIC 🪩 Glitter Emergency: et 2D-platformspil med de fem piger (JJGui)
+# bob-navn: FANCY PANIC
+# bob-kategori: spil
+# bob-farve: #ff4fd8
+# bob-om: ZAZA, BIBI, PIXIE, LULU og COCO løber, hopper og danser gennem natklub-byen for at redde glitteret fra DJ-botten. Skift pige for at bruge hendes særlige evne.
+#
+#   dsh eksempler/fancy-panic.Dash
+#
+# ← → (eller A/D) løb · mellemrum/↑/W hop · X evne · 1-5, Q/E eller Tab skift pige
+# P pause · M lyd · Enter start · Esc luk
+#
+# Pigerne og deres evner:
+#   1 ZAZA   X = knus revnede mure        (stærkest)
+#   2 BIBI   X = dash · løber hurtigst
+#   3 PIXIE  dobbelthop i luften
+#   4 LULU   hopper højest (plateaustøvler)
+#   5 COCO   stjerne-magnet
+# Hver pige har 3 hjerter. Mister hun dem alle, er hun ude, og den næste tager over.
+
+sprint "fancy-panic/baner"
+
+let W = 1152
+let H = 648
+let T = 48              # en flise
+let TOP = 72            # banen starter under HUD'en
+window("FANCY PANIC", W, H)
+
+# ── grafikken ──
+let mappe = script.dir
+let KUNST = ""
+for d in ["{mappe}/fancy-panic", "fancy-panic", "eksempler/fancy-panic", "{env("HOME", ".")}/Dash/eksempler/fancy-panic", "{env("HOME", ".")}/Dash-ny/eksempler/fancy-panic", "{env("HOME", ".")}/.local/share/fancy-panic"] {
+    if KUNST == "" and exists("{d}/zaza.png") { KUNST = d }
+}
+if KUNST == "" { fail "FANCY PANIC: kan ikke finde mappen fancy-panic/ med grafikken" }
+window_icon("{KUNST}/kort-pixie.png")
+
+# dine egne baner fra værkstedet: fancy-panic/baner/*.txt kommer efter de tre første
+if exists("{KUNST}/baner") {
+    let filer = $(try ls "{KUNST}/baner")
+    for f in filer.lines() {
+        let fil = f.trim()
+        if fil.ends_with(".txt") {
+            let navn = fil.replace(".txt", "").upper()
+            let kort = []
+            let hl = []
+            for l in read("{KUNST}/baner/{fil}").lines() {
+                if l.starts_with("navn:") { navn = l.replace("navn:", "").trim() }
+                else if l.starts_with("hint:") {
+                    let d = l.replace("hint:", "").trim().split(" ")
+                    let rest = []
+                    for k in range(1, d.len) { rest.push(d[k]) }
+                    hl.push([int(d[0]), rest.join(" ")])
+                } else if l.starts_with("#") { continue }
+                else if l.trim() != "" or kort.len > 0 { kort.push(l) }
+            }
+            # de sidste 12 linjer er kortet
+            while kort.len > 12 {
+                let nk = []
+                for k in range(1, kort.len) { nk.push(kort[k]) }
+                kort = nk
+            }
+            while kort.len < 12 { kort = [""] + kort }
+            BANER.push({"navn": navn, "kort": kort, "hints": hl})
+        }
+    }
+}
+
+let NAVNE = ["zaza", "bibi", "pixie", "lulu", "coco"]
+let VIS = ["ZAZA", "BIBI", "PIXIE", "LULU", "COCO"]
+let FARVE = ["#ff8a1f", "#9be12a", "#ff4fb8", "#b48cff", "#2ad1d1"]
+let EVNE = ["X: knus mure", "X: dash", "dobbelthop", "superhop", "stjerne-magnet"]
+# en figur er en liste af billeder: "navn-0.png", "navn-1.png" … (lavet af
+# fancy-panic-værksted.Dash ud fra en GIF), ellers bare "navn.png"
+fn frames(stamme) {
+    let l = []
+    if exists("{stamme}-0.png") {
+        let i = 0
+        while i < 48 and exists("{stamme}-{i}.png") {
+            l.push(image("{stamme}-{i}.png"))
+            i += 1
+        }
+    } else if exists("{stamme}.png") {
+        l.push(image("{stamme}.png"))
+    }
+    return l
+}
+
+let BIL = []
+let BIL_V = []
+let KORT = []
+for n in NAVNE {
+    BIL.push(frames("{KUNST}/{n}"))
+    BIL_V.push(frames("{KUNST}/{n}-v"))
+    KORT.push(image("{KUNST}/kort-{n}.png"))
+}
+let B_LOGO = image("{KUNST}/logo.png")
+let B_KLUB = image("{KUNST}/klub.png")
+let B_STJ = image("{KUNST}/stjerne.png")
+let B_DISCO = image("{KUNST}/disco.png")
+let B_KUGLE = image("{KUNST}/discokugle.png")
+let B_BOKS = image("{KUNST}/boks.png")
+let B_BLIMP = image("{KUNST}/blimp.png")
+let B_DJ = image("{KUNST}/dj.png")
+let B_BOT = image("{KUNST}/bot.png")
+let B_BOT_V = image("{KUNST}/bot-v.png")
+
+# monstre: "r" er DJ-bottens glitch-bot, "1"-"9" er dine egne fra værkstedet
+# (monster-N-0.png …, monster-N-v-0.png …, monster-N.txt med "flyv" for flyvende)
+# boss-bilen: bil-0.png … fra værkstedet ("tegn bil"), ellers tegnes den med kode
+let BIL_F = frames("{KUNST}/bil")
+let BIL_FV = frames("{KUNST}/bil-v")
+let s_boss = sound("square", 120, 60, 0.4, 0.5)
+let s_bang = sound("noise", 600, 80, 0.5, 0.5)
+let s_plade = sound("triangle", 900, 400, 0.15, 0.3)
+
+# glitch-botten: bot-0.png … fra værkstedet ("tegn robot"), ellers det udklippede bot.png
+let BOT_F = frames("{KUNST}/bot")
+let BOT_FV = frames("{KUNST}/bot-v")
+let MONSTRE = {"r": {"f": BOT_F, "fv": BOT_FV, "flyv": false}}
+for nr in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+    let f = frames("{KUNST}/monster-{nr}")
+    if f.len > 0 {
+        let fv = frames("{KUNST}/monster-{nr}-v")
+        if fv.len == 0 { fv = f }
+        let flyv = false
+        if exists("{KUNST}/monster-{nr}.txt") { flyv = read("{KUNST}/monster-{nr}.txt").contains("flyv") }
+        MONSTRE[nr] = {"f": f, "fv": fv, "flyv": flyv}
+    }
+}
+
+# ── lyd ──
+let s_hop = sound("square", 330, 660, 0.12, 0.25)
+let s_stj = sound("sine", 988, 1568, 0.1, 0.35)
+let s_disco = sound("triangle", 523, 2093, 0.4, 0.45)
+let s_av = sound("square", 300, 90, 0.25, 0.35)
+let s_skift = sound("triangle", 660, 990, 0.08, 0.3)
+let s_knus = sound("noise", 300, 60, 0.25, 0.45)
+let s_bot = sound("square", 880, 220, 0.15, 0.35)
+let s_klar = sound("triangle", 440, 1760, 0.9, 0.5)
+let s_dash = sound("noise", 900, 300, 0.15, 0.25)
+let lyd = true
+fn spil(nr) {
+    if lyd { play(nr) }
+}
+
+# ── rekord ──
+let GEM = env("HOME", "") + "/.fancy-panic"
+let rekord = 0
+let nået = 0                 # højeste level man har låst op
+if exists(GEM) {
+    let gl = read(GEM).trim().lines()
+    if gl.len > 0 and gl[0].trim() != "" { rekord = int(gl[0].trim()) }
+    if gl.len > 1 and gl[1].trim() != "" { nået = int(gl[1].trim()) }
+}
+fn gem() {
+    write(GEM, "{rekord}\n{nået}\n")
+}
+
+# ── banen ──
+let gitter = []
+let BB = 0           # banens bredde i fliser
+let RR = 12
+let bots = []
+let hints = []
+let start_x = 100.0
+let mål_x = 0.0
+let check_x = 0.0
+let check_y = 0.0
+let checks = []      # [x, y, nået]
+let boss = nil       # robotbilen for enden af banen
+let arena_x = 0.0
+let arena_lås = false
+let plader = []      # vinylplader bossen kaster
+
+fn celle(cx, cy) {
+    if cx < 0 or cx >= BB or cy < 0 { return " " }
+    if cy >= RR { return " " }
+    return gitter[cy][cx]
+}
+
+fn sæt_celle(cx, cy, c) {
+    gitter[cy][cx] = c
+}
+
+fn fast(c) {
+    return c == "=" or c == "#" or c == "X" or c == "B" or c == "b"
+}
+
+fn hent_bane(nr) {
+    let b = BANER[nr]
+    gitter = []
+    bots = []
+    checks = []
+    boss = nil
+    arena_lås = false
+    plader = []
+    BB = 0
+    for r in b.kort {
+        if r.len > BB { BB = r.len }
+    }
+    let y = 0
+    for r in b.kort {
+        let rk = []
+        let x = 0
+        for c in r {
+            let cc = c
+            if c == "S" {
+                start_x = x * T + 4.0
+                cc = " "
+            } else if MONSTRE.has(c) {
+                let m = MONSTRE[c]
+                let mh = image_size(m.f[0])[1]
+                let my = TOP + (y + 1) * T - mh + 0.0
+                bots.push({"x": x * T + 0.0, "y": my, "y0": my, "v": -70.0, "liv": true, "død_t": 0.0, "m": c, "h": mh, "b": image_size(m.f[0])[0], "x0": x + 0.0})
+                cc = " "
+            } else if c == "C" {
+                checks.push([x * T + 0.0, TOP + (y + 1) * T + 0.0, false])
+                cc = " "
+            } else if c == "D" {
+                mål_x = x * T + 0.0
+                cc = " "
+            } else if c == "K" {
+                let liv = 3 + nr
+                boss = {"x": x * T + 0.0, "y": TOP + (y + 1) * T + 0.0, "v": -170.0, "hp": liv, "max": liv,
+                        "av_t": 0.0, "fase": "kør", "ft": 2.5, "pt": 2.0, "død": false, "død_t": 0.0, "hjul": 0.0}
+                cc = " "
+            }
+            rk.push(cc)
+            x += 1
+        }
+        while rk.len < BB { rk.push(" ") }
+        gitter.push(rk)
+        y += 1
+    }
+    hints = []
+    for h in b.hints { hints.push([h[0] * T + 0.0, h[1]]) }
+    check_x = start_x
+    check_y = TOP + 10.0 * T
+    # arenaen er de sidste 24 fliser
+    arena_x = (BB - 24) * T + 0.0
+}
+
+# ── spillets tilstand ──
+let tilstand = "start"       # start · spil · klar · slut · vundet
+let menu_valg = 0            # 0 START · 1 LEVEL · 2 LYD · 3 AFSLUT
+let menu_pige = 2
+let menu_bane = 0
+let bane = 0
+let score = 0
+let glitter = 0
+let t = 0.0
+let pause = false
+let pops = []
+let gnister = []
+
+# pigerne
+let hjerter = [3, 3, 3, 3, 3]
+let aktiv = 2                # PIXIE starter, som i mockuppen
+let px = 100.0
+let py = 400.0               # fødderne
+let vx = 0.0
+let vy = 0.0
+let på_jord = false
+let højre = true
+let hop_tilbage = 1          # PIXIE: ét ekstra hop i luften
+let dash_t = 0.0
+let dash_klar = 0.0
+let av_t = 0.0               # kort usårlighed efter et slag
+let spor = []                # de andre piger løber i pigens fodspor
+let løb_t = 0.0
+let klar_t = 0.0
+let cam = 0.0
+
+let PB = 40                  # pigens hitbox
+let PH = 92
+
+fn hastighed() {
+    if aktiv == 1 { return 380.0 }
+    return 300.0
+}
+
+fn hop_kraft() {
+    if aktiv == 3 { return 1080.0 }
+    return 820.0
+}
+
+fn pop(x, y, tekst, farve) {
+    pops.push({"x": x, "y": y, "t": 1.0, "tekst": tekst, "farve": farve})
+}
+
+fn gnist(x, y, farve) {
+    let k = 0
+    while k < 8 {
+        gnister.push({"x": x, "y": y, "vx": random(-160, 160) + 0.0, "vy": random(-260, -40) + 0.0, "t": 0.6, "f": farve})
+        k += 1
+    }
+}
+
+fn nyt_spil() {
+    score = 0
+    glitter = 0
+    hjerter = [3, 3, 3, 3, 3]
+    aktiv = menu_pige
+    bane = menu_bane
+    start_bane()
+}
+
+fn start_bane() {
+    hent_bane(bane)
+    px = start_x
+    py = check_y
+    vx = 0.0
+    vy = 0.0
+    spor = []
+    cam = 0.0
+    av_t = 0.0
+    tilstand = "spil"
+}
+
+fn næste_levende(fra, retning) {
+    let i = fra
+    let k = 0
+    while k < 5 {
+        i = (i + retning + 5) % 5
+        if hjerter[i] > 0 { return i }
+        k += 1
+    }
+    return -1
+}
+
+fn skift_til(i) {
+    if i < 0 or i == aktiv or hjerter[i] <= 0 { return nil }
+    aktiv = i
+    dash_t = 0.0
+    spil(s_skift)
+    gnist(px, py - 50, FARVE[i])
+    pop(px - 30, py - 120, VIS[i], FARVE[i])
+}
+
+fn slut_spil() {
+    tilstand = "slut"
+    if score > rekord {
+        rekord = score
+    }
+    gem()
+}
+
+fn såret() {
+    if av_t > 0 { return nil }
+    hjerter[aktiv] -= 1
+    av_t = 1.2
+    spil(s_av)
+    pop(px - 20, py - 120, "AV!", "#ff6a7a")
+    vy = -520.0
+    if højre { vx = -260.0 } else { vx = 260.0 }
+    if hjerter[aktiv] <= 0 {
+        pop(px - 60, py - 150, "{VIS[aktiv]} ER UDE!", "#ffffff")
+        let n = næste_levende(aktiv, 1)
+        if n < 0 {
+            slut_spil()
+            return nil
+        }
+        aktiv = n
+    }
+}
+
+fn faldt_ned() {
+    av_t = 0.0
+    såret()
+    if tilstand != "spil" { return nil }
+    px = check_x
+    py = check_y
+    vx = 0.0
+    vy = 0.0
+    spor = []
+}
+
+# ── kollision med fliserne ──
+fn rammer_fast(x0, y0, x1, y1) {
+    let cx0 = int(floor(x0 / T))
+    let cx1 = int(floor((x1 - 1) / T))
+    let cy0 = int(floor((y0 - TOP) / T))
+    let cy1 = int(floor((y1 - 1 - TOP) / T))
+    for cy in range(cy0, cy1 + 1) {
+        for cx in range(cx0, cx1 + 1) {
+            if fast(celle(cx, cy)) { return [cx, cy] }
+        }
+    }
+    return nil
+}
+
+fn bevæg(dt) {
+    # vandret
+    let nx = px + vx * dt
+    let h = rammer_fast(nx - PB / 2, py - PH, nx + PB / 2, py)
+    if h != nil {
+        # ZAZA knuser revnede mure, når hun løber ind i dem med X
+        if aktiv == 0 and celle(h[0], h[1]) == "X" and (key("x") or key("shift")) {
+            knus(h[0])
+        } else {
+            if vx > 0 { nx = h[0] * T - PB / 2 - 0.01 } else { nx = (h[0] + 1) * T + PB / 2 + 0.01 }
+            vx = 0.0
+        }
+    }
+    px = max(PB / 2 + 0.0, nx)
+    # lodret
+    let gammel = py
+    let ny = py + vy * dt
+    på_jord = false
+    let v = rammer_fast(px - PB / 2, ny - PH, px + PB / 2, ny)
+    if v != nil {
+        if vy > 0 {
+            ny = TOP + v[1] * T + 0.0
+            vy = 0.0
+            på_jord = true
+        } else {
+            ny = TOP + (v[1] + 1) * T + PH + 0.0
+            # stjerneboksen giver stjerner, når man hopper op i den
+            if celle(v[0], v[1]) == "B" {
+                sæt_celle(v[0], v[1], "b")
+                let k = 0
+                while k < 5 {
+                    score += 100
+                    k += 1
+                }
+                glitter += 5
+                spil(s_disco)
+                gnist(v[0] * T + 24, TOP + v[1] * T, "#ffd84a")
+                pop(v[0] * T - 10, TOP + v[1] * T - 20, "+500 STJERNEBOKS!", "#ffd84a")
+            }
+            vy = 0.0
+        }
+    } else if vy > 0 {
+        # platforme ("-") bærer kun ovenfra
+        let cy = int(floor((ny - TOP) / T))
+        let gy = int(floor((gammel - 1 - TOP) / T))
+        if cy > gy {
+            for cx in range(int(floor((px - PB / 2) / T)), int(floor((px + PB / 2 - 1) / T)) + 1) {
+                if celle(cx, cy) == "-" and gammel <= TOP + cy * T + 0.5 {
+                    ny = TOP + cy * T + 0.0
+                    vy = 0.0
+                    på_jord = true
+                }
+            }
+        }
+    }
+    py = ny
+}
+
+fn knus(cx) {
+    let k = 0
+    for cy in range(0, RR) {
+        if celle(cx, cy) == "X" {
+            sæt_celle(cx, cy, " ")
+            gnist(cx * T + 24, TOP + cy * T + 24, "#c48cff")
+            k += 1
+        }
+    }
+    # murene er to fliser tykke
+    for nx in [cx - 1, cx + 1] {
+        for cy in range(0, RR) {
+            if celle(nx, cy) == "X" {
+                sæt_celle(nx, cy, " ")
+                gnist(nx * T + 24, TOP + cy * T + 24, "#c48cff")
+            }
+        }
+    }
+    score += 250
+    spil(s_knus)
+    pop(cx * T - 30, py - 120, "KNUS! +250", "#ff8a1f")
+}
+
+# ── touch (mobil/tablet) ──
+fn tryk(x, y, b, h) {
+    if not mouse_down() { return false }
+    let m = mouse()
+    return m[0] >= x and m[0] <= x + b and m[1] >= y and m[1] <= y + h
+}
+fn t_venstre() { return tryk(10, H - 110, 100, 100) }
+fn t_højre() { return tryk(120, H - 110, 100, 100) }
+fn t_hop() { return clicked() and tryk(W - 120, H - 110, 110, 100) }
+fn t_evne() { return tryk(W - 240, H - 110, 110, 100) }
+fn t_skift() { return clicked() and tryk(W - 360, H - 110, 110, 100) }
+
+fn opdater(dt) {
+    av_t = max(0.0, av_t - dt)
+    dash_t = max(0.0, dash_t - dt)
+    dash_klar = max(0.0, dash_klar - dt)
+
+    # skift pige
+    for i in range(0, 5) {
+        if pressed("{i + 1}") { skift_til(i) }
+    }
+    if pressed("e") or pressed("tab") or t_skift() { skift_til(næste_levende(aktiv, 1)) }
+    if pressed("q") { skift_til(næste_levende(aktiv, -1)) }
+
+    # løb
+    let mål_v = 0.0
+    if key("left") or key("a") or t_venstre() {
+        mål_v = -hastighed()
+        højre = false
+    }
+    if key("right") or key("d") or t_højre() {
+        mål_v = hastighed()
+        højre = true
+    }
+    # testpilot (FP_AUTO=1): løber og hopper selv
+    if AUTO {
+        mål_v = hastighed()
+        højre = true
+        if på_jord and random(25) == 0 { vy = -hop_kraft() }
+    }
+    if dash_t > 0 {
+        if højre { vx = 900.0 } else { vx = -900.0 }
+    } else if av_t > 0.9 {
+        vx = vx * 0.95
+    } else {
+        vx = vx + (mål_v - vx) * min(1.0, dt * 14)
+    }
+
+    # hop
+    if på_jord { hop_tilbage = 1 }
+    if pressed("space") or pressed("up") or pressed("w") or t_hop() {
+        if på_jord {
+            vy = -hop_kraft()
+            spil(s_hop)
+        } else if aktiv == 2 and hop_tilbage > 0 {
+            vy = -760.0
+            hop_tilbage = 0
+            spil(s_hop)
+            gnist(px, py, "#ff9bd8")
+        }
+    }
+    # slip hop = lavere hop
+    if vy < -300 and not (key("space") or key("up") or key("w") or mouse_down()) { vy = vy + 2600 * dt }
+
+    # evne
+    if (pressed("x") or pressed("shift") or (clicked() and t_evne())) and aktiv == 1 and dash_klar == 0 {
+        dash_t = 0.2
+        dash_klar = 0.6
+        if vy > 0 { vy = 0.0 }
+        spil(s_dash)
+        gnist(px, py - 40, "#9be12a")
+    }
+
+    # tyngdekraft
+    if dash_t > 0 { vy = 0.0 } else { vy = min(vy + 2200 * dt, 1100.0) }
+    bevæg(dt)
+
+    # faldet ned i et hul?
+    if py > H + 120 {
+        faldt_ned()
+        return nil
+    }
+
+    # piggene
+    let cx0 = int(floor((px - PB / 2 + 6) / T))
+    let cx1 = int(floor((px + PB / 2 - 6) / T))
+    let cy = int(floor((py - 10 - TOP) / T))
+    for cx in range(cx0, cx1 + 1) {
+        if celle(cx, cy) == "^" { såret() }
+    }
+    if tilstand != "spil" { return nil }
+
+    # stjerner, discokugler og hjerter
+    let magnet = aktiv == 4
+    let rx0 = int(floor((px - 200) / T))
+    let rx1 = int(floor((px + 200) / T))
+    for cy2 in range(0, RR) {
+        for cx in range(max(0, rx0), min(BB - 1, rx1) + 1) {
+            let c = gitter[cy2][cx]
+            if c == "*" or c == "o" or c == "H" {
+                let mx = cx * T + 24.0
+                let my = TOP + cy2 * T + 24.0
+                let dx = mx - px
+                let dy = my - (py - PH / 2)
+                let r = 44
+                if magnet and c == "*" { r = 190 }
+                if dx * dx + dy * dy < r * r {
+                    sæt_celle(cx, cy2, " ")
+                    if c == "*" {
+                        score += 100
+                        glitter += 1
+                        spil(s_stj)
+                        if magnet { pop(mx - 10, my - 10, "+100", "#2ad1d1") } else { pop(mx - 10, my - 10, "+100", "#ffd84a") }
+                    } else if c == "o" {
+                        score += 500
+                        glitter += 10
+                        spil(s_disco)
+                        gnist(mx, my, "#e7c8ff")
+                        pop(mx - 40, my - 10, "+500 DISCO!", "#e7c8ff")
+                    } else {
+                        let i = aktiv
+                        # hjertet går til den pige, der mangler mest
+                        let mindst = 4
+                        for k in range(0, 5) {
+                            if hjerter[k] > 0 and hjerter[k] < mindst {
+                                mindst = hjerter[k]
+                                i = k
+                            }
+                        }
+                        hjerter[i] = min(3, hjerter[i] + 1)
+                        spil(s_disco)
+                        pop(mx - 40, my - 10, "+1 HJERTE {VIS[i]}", "#ff6a9a")
+                    }
+                }
+            }
+        }
+    }
+
+    # checkpoints
+    for c in checks {
+        if not c[2] and px >= c[0] {
+            c[2] = true
+            check_x = c[0] + 24
+            check_y = c[1] - 0.0
+            pop(c[0] - 30, c[1] - 140, "CHECKPOINT!", "#7dff7a")
+            spil(s_skift)
+        }
+    }
+
+    # DJ-bottens små glitch-bots
+    for b in bots {
+        if b.liv {
+            b.x += b.v * dt
+            let fx = b.x + b.b / 2 + 4
+            if b.v < 0 { fx = b.x + b.b / 2 - 4 }
+            let gx = int(floor(fx / T))
+            if MONSTRE[b.m].flyv {
+                # flyvende monstre svæver op og ned og vender ved mure og banens kant
+                b.y = b.y0 - 60 + sin(t * 2 + b.x0) * 50
+                if fast(celle(gx, int(floor((b.y + b.h / 2 - TOP) / T)))) or b.x < 0 or b.x > BB * T - b.b { b.v = -b.v }
+            } else {
+                # vend ved kanter og mure
+                let gy = int(floor((b.y + b.h - TOP) / T))
+                if fast(celle(gx, gy - 1)) or not fast(celle(gx, gy)) { b.v = -b.v }
+            }
+            # rammer hun den?
+            if px + PB / 2 > b.x + 10 and px - PB / 2 < b.x + b.b - 10 and py > b.y + 6 and py - PH < b.y + b.h - 4 {
+                if vy > 0 and py < b.y + b.h * 0.55 {
+                    b.liv = false
+                    b.død_t = 0.5
+                    vy = -560.0
+                    score += 200
+                    spil(s_bot)
+                    gnist(b.x + b.b / 2, b.y + 20, "#ff4fd8")
+                    pop(b.x, b.y - 20, "+200 BOT!", "#ff4fd8")
+                } else {
+                    såret()
+                }
+            }
+        } else {
+            b.død_t = max(0.0, b.død_t - dt)
+        }
+    }
+    if tilstand != "spil" { return nil }
+
+    opdater_boss(dt)
+    if tilstand != "spil" { return nil }
+
+    # målet: DJ-pulten (først når bossen er slået)
+    if boss != nil and not boss.død and px > mål_x - 40 {
+        px = mål_x - 40
+        vx = 0.0
+    }
+    if px >= mål_x + 30 {
+        tilstand = "klar"
+        klar_t = 0.0
+        score += 1000
+        spil(s_klar)
+    }
+
+    # de andre piger følger efter
+    # et nyt fodspor for hver 8 pixels hun flytter sig, så køen står stille når hun gør
+    let nyt = spor.len == 0
+    if not nyt {
+        let sidst = spor[spor.len - 1]
+        let ddx = px - sidst[0]
+        let ddy = py - sidst[1]
+        nyt = ddx * ddx + ddy * ddy >= 64
+    }
+    if nyt { spor.push([px, py, højre, på_jord]) }
+    if spor.len > 60 {
+        let ns = []
+        for i in range(spor.len - 60, spor.len) { ns.push(spor[i]) }
+        spor = ns
+    }
+    if på_jord and (vx > 40 or vx < -40) { løb_t += dt } else { løb_t = 0.0 }
+}
+
+# ── BOSS: DJ-bottens robotbil ──
+let BOSS_B = 240
+let BOSS_H = 120
+
+fn boss_rammes() {
+    boss.hp -= 1
+    boss.av_t = 1.2
+    spil(s_bang)
+    gnist(boss.x + BOSS_B / 2, boss.y - BOSS_H, "#ffd84a")
+    gnist(boss.x + BOSS_B / 2, boss.y - BOSS_H, "#ff4fd8")
+    score += 500
+    pop(boss.x + 40, boss.y - BOSS_H - 30, "+500 BANG!", "#ffd84a")
+    if boss.hp <= 0 {
+        boss.død = true
+        boss.død_t = 1.5
+        arena_lås = false
+        plader = []
+        score += 3000
+        spil(s_klar)
+        let k = 0
+        while k < 5 {
+            gnist(boss.x + random(0, BOSS_B), boss.y - random(0, BOSS_H), FARVE[k])
+            k += 1
+        }
+        pop(boss.x - 20, boss.y - BOSS_H - 60, "BOSS SLÅET! +3000", "#7dff7a")
+    } else {
+        # hurtigere for hvert slag
+        if boss.v > 0 { boss.v = boss.v + 45 } else { boss.v = boss.v - 45 }
+    }
+}
+
+fn opdater_boss(dt) {
+    if boss == nil { return nil }
+    if boss.død {
+        boss.død_t = max(0.0, boss.død_t - dt)
+        return nil
+    }
+    # arenaen lukker sig, når hun går ind
+    if not arena_lås and px > arena_x + 60 {
+        arena_lås = true
+        spil(s_boss)
+        pop(arena_x + 400, TOP + 140, "BOSS: BASS-BILEN!", "#ff4fd8")
+    }
+    if not arena_lås { return nil }
+    if px < arena_x + PB {
+        px = arena_x + PB
+        if vx < 0 { vx = 0.0 }
+    }
+    boss.av_t = max(0.0, boss.av_t - dt)
+    boss.ft -= dt
+    let ven = arena_x + 20
+    let hø = mål_x - BOSS_B - 20
+    if boss.fase == "kør" {
+        boss.x += boss.v * dt
+        if boss.x < ven {
+            boss.x = ven
+            boss.v = abs(boss.v)
+        }
+        if boss.x > hø {
+            boss.x = hø
+            boss.v = -abs(boss.v)
+        }
+        # kaster vinylplader mod hende
+        boss.pt -= dt
+        if boss.pt <= 0 {
+            boss.pt = 2.4 - (boss.max - boss.hp) * 0.25
+            let ret = -1.0
+            if px > boss.x + BOSS_B / 2 { ret = 1.0 }
+            plader.push({"x": boss.x + BOSS_B / 2, "y": boss.y - 40.0, "v": 330.0 * ret, "t": 0.0})
+            spil(s_plade)
+        }
+        if boss.ft <= 0 {
+            boss.fase = "lad"
+            boss.ft = 0.9
+        }
+    } else if boss.fase == "lad" {
+        # turbo: den ryster og drøner så tværs over arenaen
+        if boss.ft <= 0 {
+            boss.fase = "drøn"
+            if px > boss.x { boss.v = abs(boss.v) } else { boss.v = -abs(boss.v) }
+        }
+    } else if boss.fase == "drøn" {
+        let fart = 3.2
+        boss.x += boss.v * fart * dt
+        if boss.x < ven or boss.x > hø {
+            boss.x = max(ven, min(hø, boss.x))
+            boss.v = -boss.v
+            boss.fase = "kør"
+            boss.ft = 2.5 + random(0, 15) / 10.0
+            spil(s_bang)
+            gnist(boss.x + BOSS_B / 2, boss.y - 20, "#ffffff")
+        }
+    }
+    boss.hjul += boss.v * dt / 26
+    # pladerne
+    let np = []
+    for pl in plader {
+        pl.x += pl.v * dt
+        pl.t += dt
+        if pl.x > arena_x - 40 and pl.x < arena_x + W + 40 {
+            let dx = pl.x - px
+            let dy = pl.y - (py - PH / 2)
+            if dx * dx + dy * dy < 34 * 34 { såret() } else { np.push(pl) }
+        }
+    }
+    plader = np
+    if tilstand != "spil" { return nil }
+    # rammer hun bilen?
+    let over = px + PB / 2 > boss.x + 10 and px - PB / 2 < boss.x + BOSS_B - 10
+    if over and py > boss.y - BOSS_H and py - PH < boss.y {
+        if vy > 0 and py < boss.y - 50 and boss.av_t == 0 {
+            # hop på taget!
+            vy = -760.0
+            boss_rammes()
+        } else if aktiv == 0 and (key("x") or key("shift")) and boss.av_t == 0 {
+            # ZAZA kan også knuse den
+            boss_rammes()
+            if px < boss.x + BOSS_B / 2 { vx = -400.0 } else { vx = 400.0 }
+        } else if boss.av_t < 0.8 {
+            såret()
+        }
+    }
+}
+
+fn tegn_boss(cam) {
+    if boss == nil { return nil }
+    let x = boss.x - cam
+    let y = boss.y
+    if x < -300 or x > W + 50 { return nil }
+    if boss.død {
+        if boss.død_t > 0 and int(t * 20) % 2 == 0 {
+            circle(x + BOSS_B / 2, y - 60, int((1.5 - boss.død_t) * 120), "#ffd84a60")
+        }
+        return nil
+    }
+    if boss.av_t > 0 and int(t * 16) % 2 == 0 { return nil }
+    let ryst = 0
+    if boss.fase == "lad" { ryst = int(sin(t * 60) * 4) }
+    x = x + ryst
+    let fl = BIL_F
+    if boss.v > 0 and BIL_FV.len > 0 { fl = BIL_FV }
+    if fl.len > 0 {
+        let b = fl[int(t * 10) % fl.len]
+        let s = image_size(b)
+        let bh = BOSS_H + 50
+        let bb = s[0] * bh / s[1]
+        draw(b, x + BOSS_B / 2 - bb / 2, y - bh + 6, bb, bh)
+    } else {
+        # robotbilen med kode: lilla lowrider med højttalere og DJ-botten bag rattet
+        circle(x + BOSS_B / 2, y - 4, 90, "#ff4fd820")
+        rect(x + 10, y - 6, BOSS_B - 20, 6, "#ff4fd8")
+        round_rect(x, y - 78, BOSS_B, 52, 16, "#4a1f8a")
+        round_rect(x + 4, y - 74, BOSS_B - 8, 10, 6, "#7a5cff")
+        rect(x + 6, y - 40, BOSS_B - 12, 6, "#ff4fd8")
+        # højttalere i siden
+        for k in range(0, 3) {
+            circle(x + 50 + k * 55, y - 52, 13, "#1a0b3d")
+            circle(x + 50 + k * 55, y - 52, 6, GULV[(k + int(t * 6)) % 6])
+        }
+        # førerhus med botten
+        round_rect(x + 50, y - 120, 110, 46, 14, "#2a1150")
+        outline(x + 50, y - 120, 110, 46, "#b48cff")
+        let bf = BOT_F
+        if boss.v > 0 and BOT_FV.len > 0 { bf = BOT_FV }
+        let bb2 = bf[int(t * 8) % bf.len]
+        let bs = image_size(bb2)
+        draw(bb2, x + 105 - bs[0] * 52 / bs[1] / 2, y - 130, bs[0] * 52 / bs[1], 52)
+        # forlygte og udstødning
+        let fx = x + 4
+        if boss.v > 0 { fx = x + BOSS_B - 14 }
+        rect(fx, y - 68, 10, 12, "#ffe27a")
+        # hjulene drejer
+        for hx in [x + 46, x + BOSS_B - 46] {
+            circle(hx, y - 22, 24, "#170a33")
+            circle(hx, y - 22, 16, "#b48cff")
+            circle(hx, y - 22, 5, "#ff4fd8")
+            let a = boss.hjul
+            line(hx + int(cos(a) * 16), y - 22 + int(sin(a) * 16), hx - int(cos(a) * 16), y - 22 - int(sin(a) * 16), "#2a1150")
+            line(hx + int(cos(a + 1.57) * 16), y - 22 + int(sin(a + 1.57) * 16), hx - int(cos(a + 1.57) * 16), y - 22 - int(sin(a + 1.57) * 16), "#2a1150")
+        }
+    }
+    if boss.fase == "lad" {
+        let k = 0
+        while k < 3 {
+            circle(x + BOSS_B + 10 + k * 14 - (int(t * 40) % 14), y - 20 - k * 6, 6 - k, "#ffffff90")
+            k += 1
+        }
+    }
+}
+
+fn tegn_plader(cam) {
+    for pl in plader {
+        let x = pl.x - cam
+        circle(x, pl.y, 18, "#140832")
+        circle(x, pl.y, 14, "#2a1150")
+        circle(x, pl.y, 6, "#ff4fd8")
+        let a = pl.t * 14
+        line(x + int(cos(a) * 12), pl.y + int(sin(a) * 12), x + int(cos(a) * 6), pl.y + int(sin(a) * 6), "#b48cff")
+    }
+}
+
+fn boss_bar() {
+    if boss == nil or boss.død or not arena_lås { return nil }
+    let navn = "BASS-BILEN"
+    round_rect(W / 2 - 220, TOP + 10, 440, 40, 12, "#140832e0")
+    outline(W / 2 - 220, TOP + 10, 440, 40, "#ff4fd8")
+    text(W / 2 - 206, TOP + 22, navn, "#ff4fd8", 1)
+    let b = 260
+    rect(W / 2 - 60, TOP + 20, b, 20, "#2a1150")
+    rect(W / 2 - 60, TOP + 20, b * boss.hp / boss.max, 20, "#ff4f86")
+    outline(W / 2 - 60, TOP + 20, b, 20, "#ffffff")
+}
+
+# ── tegning ──
+fn himmel() {
+    clear("#1a0b3d")
+    let k = 0
+    while k < 8 {
+        rect(0, k * 81, W, 81, ["#1a0b3d", "#230e4f", "#2c1162", "#371576", "#43198a", "#521d99", "#6122a6", "#7028b0"][k])
+        k += 1
+    }
+    # stjerner på himlen
+    let s = 0
+    while s < 40 {
+        let x = (s * 211 + 37) % W
+        let y = (s * 97 + 11) % 320 + TOP
+        let blink = (int(t * 3 + s) % 4)
+        if blink > 0 { rect(x, y, 2, 2, "#ffffff") }
+        s += 1
+    }
+    # lyskegler
+    polygon([[300, TOP + 400], [250, TOP], [330, TOP]], "#ff7af018")
+    polygon([[880, TOP + 400], [820, TOP], [900, TOP]], "#7ab8ff18")
+}
+
+fn by(cam) {
+    # bagerste skyline (langsom)
+    let off = cam * 0.2
+    let i = 0
+    while i < 16 {
+        let bx = i * 140 - (off % 140) - 140
+        let hh = 160 + ((i + int(off / 140)) * 53) % 150
+        rect(bx, H - 90 - hh, 110, hh + 40, "#2a1150")
+        let wy = H - 90 - hh + 12
+        while wy < H - 100 {
+            let wx = bx + 10
+            while wx < bx + 100 {
+                if ((wx + wy + i * 7) / 20) % 3 != 0 { rect(wx, wy, 8, 10, "#ff9be0") }
+                wx += 22
+            }
+            wy += 24
+        }
+        i += 1
+    }
+    # blimp og discokugle
+    draw(B_BLIMP, W - 330 - (cam * 0.05) % 300 + sin(t * 0.4) * 30, TOP + 40 + sin(t) * 6)
+    draw(B_KUGLE, W / 2 - 60, TOP - 30 + sin(t * 1.5) * 4)
+    # klubben ved starten af banen
+    let kx = 140 - cam * 0.6
+    if kx > -1100 and kx < W { draw(B_KLUB, kx, H - 96 - 333 - 40) }
+}
+
+let GULV = ["#ff4fd8", "#4fd8ff", "#b48cff", "#ff9be0", "#7a5cff", "#ff6ad1"]
+
+fn fliser(cam) {
+    let cx0 = int(floor(cam / T))
+    let cx1 = cx0 + W / T + 1
+    for cy in range(0, RR) {
+        for cx in range(max(0, cx0), min(BB - 1, cx1) + 1) {
+            let c = gitter[cy][cx]
+            let x = cx * T - cam
+            let y = TOP + cy * T
+            if c == "=" {
+                if celle(cx, cy - 1) != "=" {
+                    # dansegulv: blinkende felter
+                    let f = GULV[(cx * 3 + int(t * 2)) % 6]
+                    rect(x, y, T, T, "#3a1670")
+                    rect(x + 2, y + 2, T - 4, 14, f)
+                    rect(x + 2, y + 2, T - 4, 4, "#ffffff60")
+                    rect(x, y + 20, T, 2, "#ff9be0")
+                } else {
+                    rect(x, y, T, T, "#24104a")
+                    circle(x + 24, y + 24, 16, "#3a1670")
+                    circle(x + 24, y + 24, 9, "#170a33")
+                    circle(x + 24, y + 24, 4, "#b48cff")
+                }
+            } else if c == "#" {
+                rect(x, y, T, T, "#2e1460")
+                outline(x, y, T, T, "#7a5cff")
+                circle(x + 24, y + 24, 14, "#1a0b3d")
+                circle(x + 24, y + 24, 6, "#ff4fd8")
+            } else if c == "X" {
+                rect(x, y, T, T, "#4a2a7a")
+                outline(x, y, T, T, "#c48cff")
+                line(x + 8, y + 6, x + 22, y + 24, "#1a0b3d")
+                line(x + 22, y + 24, x + 16, y + 42, "#1a0b3d")
+                line(x + 22, y + 24, x + 40, y + 30, "#1a0b3d")
+            } else if c == "-" {
+                rect(x, y, T, 14, "#3a1670")
+                rect(x, y, T, 4, "#ff9be0")
+                let l = 0
+                while l < 4 {
+                    if (int(t * 4) + l + cx) % 2 == 0 { circle(x + 6 + l * 12, y + 9, 3, "#ffe27a") } else { circle(x + 6 + l * 12, y + 9, 3, "#ff4fd8") }
+                    l += 1
+                }
+                line(x + 4, y + 14, x + 24, y + 34, "#5a2a9a")
+                line(x + 44, y + 14, x + 24, y + 34, "#5a2a9a")
+            } else if c == "^" {
+                let k = 0
+                while k < 3 {
+                    polygon([[x + k * 16, y + T], [x + k * 16 + 8, y + 18], [x + k * 16 + 16, y + T]], "#ffd6f5")
+                    k += 1
+                }
+            } else if c == "*" {
+                draw(B_STJ, x + 7, y + 7 + sin(t * 4 + cx) * 3)
+            } else if c == "o" {
+                draw(B_DISCO, x + 7, y + 7 + sin(t * 3 + cx) * 4)
+            } else if c == "H" {
+                circle(x + 17, y + 20, 9, "#ff4f86")
+                circle(x + 31, y + 20, 9, "#ff4f86")
+                polygon([[x + 9, y + 24], [x + 39, y + 24], [x + 24, y + 40]], "#ff4f86")
+            } else if c == "B" {
+                draw(B_BOKS, x - 2, y, 52, 48)
+            } else if c == "b" {
+                rect(x, y, T, T, "#3a1670")
+                outline(x, y, T, T, "#7a5cff")
+            }
+        }
+    }
+    # checkpoints
+    for c in checks {
+        let x = c[0] - cam
+        rect(x + 20, c[1] - 110, 6, 110, "#e7e1ed")
+        let f = "#7a5cff"
+        if c[2] { f = "#7dff7a" }
+        polygon([[x + 26, c[1] - 110], [x + 70, c[1] - 95], [x + 26, c[1] - 80]], f)
+    }
+    # DJ-pulten
+    let dx = mål_x - cam - 60
+    draw(B_DJ, dx, TOP + 10 * T - 170 + sin(t * 6) * 2)
+    # skilte
+    for h in hints {
+        let x = h[0] - cam
+        if x > -400 and x < W {
+            let tw = text_width(h[1], 1) + 20
+            round_rect(x, TOP + 10 * T - 160, tw, 30, 8, "#1a0b3dd0")
+            outline(x, TOP + 10 * T - 160, tw, 30, "#ff4fd8")
+            text(x + 10, TOP + 10 * T - 153, h[1], "#ffffff", 1)
+            rect(x + 10, TOP + 10 * T - 130, 4, 130, "#ff4fd8")
+        }
+    }
+}
+
+fn tegn_pige(i, x, y, vendt, hopper, løber, fase) {
+    let fl = BIL[i]
+    if not vendt and BIL_V[i].len > 0 { fl = BIL_V[i] }
+    let b = fl[0]
+    let dy = 0
+    if fl.len > 1 {
+        # i luften: billedet med benene mest spredt · løber hun: animationen kører
+        if hopper { b = fl[1 % fl.len] }
+        else if løber { b = fl[int(t * 12 + fase) % fl.len] }
+    } else if løber { dy = int(abs(sin(t * 11 + fase)) * -7) }
+    let s = image_size(b)
+    if s[1] > 120 or s[1] < 80 {
+        # et billede i en anden størrelse: skaler til 110 høj
+        let nb = s[0] * 110 / s[1]
+        draw(b, x - nb / 2, y - 110 + 4 + dy, nb, 110)
+        return nil
+    }
+    draw(b, x - s[0] / 2, y - s[1] + 4 + dy)
+}
+
+fn piger(cam) {
+    # følgerne: de andre levende piger i køen bagved
+    let n = 1
+    for k in range(1, 5) {
+        let i = (aktiv - k + 5) % 5
+        if hjerter[i] > 0 {
+            let idx = spor.len - 1 - n * 7
+            let løber = løb_t > 0 or not på_jord
+            if idx >= 0 {
+                let s = spor[idx]
+                tegn_pige(i, s[0] - cam, s[1], s[2], not s[3], løber, n * 2)
+            } else {
+                let off = n * 56
+                if not højre { off = -off }
+                tegn_pige(i, px - off - cam, py, højre, false, løber, n * 2)
+            }
+            n += 1
+        }
+    }
+    # lederen blinker, når hun lige er blevet ramt
+    if av_t == 0 or int(t * 16) % 2 == 0 { tegn_pige(aktiv, px - cam, py, højre, not på_jord, løb_t > 0, 0) }
+    # PIXIE's feer følger hende
+    if aktiv == 2 {
+        tegn_fe_gnister(cam)
+        fe_cam = cam
+        feer(px, py - 60, 1.0)
+    }
+    if dash_t > 0 {
+        let k = 1
+        while k < 4 {
+            let ox = k * 26
+            if højre { ox = -ox }
+            circle(px - cam + ox, py - 50, 10 - k * 2, "#9be12a80")
+            k += 1
+        }
+    }
+}
+
+# ── PIXIE's små pixel-feer 🧚 ──
+# hver fe er et lille 7x7 pixelbillede: . tom · h hår · s hud · k kjole · v vinge
+let FE_OP = [
+    "vv.h.vv",
+    "vvhhhvv",
+    ".vhsh v",
+    "..kkk..",
+    ".kkkkk.",
+    "..s.s..",
+    "......."
+]
+let FE_NED = [
+    ".......",
+    "...h...",
+    "v.hhh.v",
+    "vvhshvv",
+    "vvkkkvv",
+    ".kkkkk.",
+    "..s.s.."
+]
+let FE_FARVER = [["#ffe27a", "#ff4fb8", "#bfefff"], ["#ffffff", "#b48cff", "#ffd6f5"], ["#ffe27a", "#4fd8ff", "#e7c8ff"]]
+let fe_gnister = []
+
+fn tegn_fe(x, y, nr, p) {
+    let rk = FE_OP
+    if int(t * 14 + nr) % 2 == 0 { rk = FE_NED }
+    let f = FE_FARVER[nr % 3]
+    let yy = 0
+    for række in rk {
+        let xx = 0
+        for c in række {
+            let col = ""
+            if c == "h" { col = f[0] }
+            else if c == "s" { col = "#ffd9b8" }
+            else if c == "k" { col = f[1] }
+            else if c == "v" { col = f[2] + "d0" }
+            if col != "" { rect(x + xx * p, y + yy * p, p, p, col) }
+            xx += 1
+        }
+        yy += 1
+    }
+}
+
+# feerne flyver i en ellipse om hende; den bagerste tegnes først
+let fe_cam = 0.0
+fn feer(cx, cy, skala) {
+    for nr in range(0, 3) {
+        let a = t * 2.4 + nr * 2.09
+        let fx = cx + cos(a) * 62 * skala
+        let fy = cy + sin(a * 2) * 14 * skala - 10 * skala
+        let ps = 3
+        if skala > 1.1 { ps = 4 }
+        tegn_fe(int(fx - fe_cam) - 3 * ps, int(fy) - 3 * ps, nr, ps)
+        if random(0, 3) == 0 { fe_gnister.push([fx, fy, 0.5, FE_FARVER[nr][1]]) }
+    }
+}
+
+fn tegn_fe_gnister(cam) {
+    let ng = []
+    for g in fe_gnister {
+        g[2] -= 0.016
+        g[1] += 0.6
+        if g[2] > 0 {
+            let s = 2
+            if g[2] > 0.3 { s = 3 }
+            rect(int(g[0]) - cam, int(g[1]), s, s, "#ffffff")
+            rect(int(g[0]) - cam + 1, int(g[1]) + s, 1, 1, g[3])
+            ng.push(g)
+        }
+    }
+    fe_gnister = ng
+}
+
+fn tegn_bots(cam) {
+    for b in bots {
+        let x = b.x - cam
+        if x > -120 and x < W + 20 {
+            let m = MONSTRE[b.m]
+            let fl = m.f
+            if b.v > 0 { fl = m.fv }
+            let bb = fl[int(t * 10) % fl.len]
+            if b.liv {
+                draw(bb, x, b.y + sin(t * 10 + b.x) * 2)
+            } else if b.død_t > 0 {
+                draw(bb, x + b.b / 4, b.y + b.h * 0.6, b.b / 2, b.h * 0.4)
+            }
+        }
+    }
+}
+
+fn hjerte(x, y, fuld) {
+    let f = "#ff4f86"
+    if not fuld { f = "#4a2a6a" }
+    circle(x + 5, y + 5, 5, f)
+    circle(x + 13, y + 5, 5, f)
+    polygon([[x, y + 7], [x + 18, y + 7], [x + 9, y + 17]], f)
+}
+
+fn hud() {
+    rect(0, 0, W, TOP, "#140832")
+    rect(0, TOP - 3, W, 3, "#ff4fd8")
+    draw(B_LOGO, 8, 2, 228, 64)
+    # pigernes kort
+    for i in range(0, 5) {
+        let x = 262 + i * 92
+        let y = 4
+        if i == aktiv { round_rect(x - 4, y - 2, 88, 68, 10, FARVE[i]) }
+        if hjerter[i] > 0 { draw(KORT[i], x, y, 80, 48) } else {
+            draw(KORT[i], x, y, 80, 48)
+            rect(x, y, 80, 48, "#000000b0")
+            text(x + 18, y + 18, "UDE", "#ffffff", 1)
+        }
+        for k in range(0, 3) { hjerte(x + 6 + k * 24, y + 50, k < hjerter[i]) }
+    }
+    let ev = "{VIS[aktiv]}: {EVNE[aktiv]}"
+    text(262, TOP - 2 - 0, "", "#ffffff", 1)
+    round_rect(W - 300, 6, 290, 30, 10, "#2a1150")
+    outline(W - 300, 6, 290, 30, "#ff4fd8")
+    text(W - 290, 13, "SCORE {score}", "#ffffff", 1)
+    text(W - 140, 13, "GLITTER x{glitter}", "#ffd84a", 1)
+    text(W - 300, 44, "LEVEL {bane + 1} · {ev}", FARVE[aktiv], 1)
+}
+
+fn touch_knapper() {
+    let knapper = [[10, "<"], [120, ">"], [W - 360, "SKIFT"], [W - 240, "X"], [W - 120, "HOP"]]
+    for k in knapper {
+        round_rect(k[0], H - 110, 100, 96, 18, "#ffffff22")
+        outline(k[0], H - 110, 100, 96, "#ffffff55")
+        text(k[0] + 50 - text_width(k[1], 2) / 2, H - 76, k[1], "#ffffffaa", 2)
+    }
+}
+
+fn midt(y, tekst, farve, s) {
+    text((W - text_width(tekst, s)) / 2, y, tekst, farve, s)
+}
+
+fn boks(y, h) {
+    round_rect(W / 2 - 330, y, 660, h, 18, "#1a0b3de8")
+    outline(W / 2 - 330, y, 660, h, "#ff4fd8")
+}
+
+fn tegn_alt() {
+    let mål_cam = px - W * 0.4
+    if arena_lås { mål_cam = arena_x }
+    cam = cam + (mål_cam - cam) * 0.15
+    cam = max(0.0, min(cam, BB * T - W + 0.0))
+    himmel()
+    by(cam)
+    fliser(cam)
+    tegn_bots(cam)
+    tegn_boss(cam)
+    tegn_plader(cam)
+    piger(cam)
+    for g in gnister { rect(g.x - cam, g.y, 4, 4, g.f) }
+    for p in pops { text(p.x - cam, p.y, p.tekst, p.farve, 2) }
+    if tilstand != "start" {
+        hud()
+        boss_bar()
+    }
+    if VIS_TOUCH and tilstand == "spil" { touch_knapper() }
+}
+
+# ── startmenuen ──
+let MENU_Y = 520
+fn menu_punkter() {
+    let lydt = "LYD: TIL"
+    if not lyd { lydt = "LYD: FRA" }
+    return ["START", "LEVEL {menu_bane + 1}: {BANER[menu_bane].navn}", lydt, "AFSLUT"]
+}
+
+fn menu_bokse() {
+    # [x, b] for hvert punkt, centreret på én række
+    let pk = menu_punkter()
+    let bredder = []
+    let total = 0
+    for p in pk {
+        let b = text_width(p, 2) + 40
+        bredder.push(b)
+        total += b + 16
+    }
+    let x = (W - total + 16) / 2
+    let ud = []
+    for b in bredder {
+        ud.push([x, b])
+        x += b + 16
+    }
+    return ud
+}
+
+fn pige_x(i) { return 196 + i * 190 }
+
+# true = luk spillet
+fn menu_input() {
+    if pressed("up") or pressed("w") or pressed("tab") { menu_valg = (menu_valg + 3) % 4 }
+    if pressed("down") or pressed("s") { menu_valg = (menu_valg + 1) % 4 }
+    let ve = pressed("left") or pressed("a")
+    let hø = pressed("right") or pressed("d")
+    if menu_valg == 1 {
+        if ve { menu_bane = max(0, menu_bane - 1) }
+        if hø { menu_bane = min(min(nået, BANER.len - 1), menu_bane + 1) }
+    } else {
+        if ve {
+            menu_pige = (menu_pige + 4) % 5
+            spil(s_skift)
+        }
+        if hø {
+            menu_pige = (menu_pige + 1) % 5
+            spil(s_skift)
+        }
+    }
+    for i in range(0, 5) {
+        if pressed("{i + 1}") {
+            menu_pige = i
+            spil(s_skift)
+        }
+    }
+    let vælg = pressed("enter") or pressed("space")
+    if clicked() {
+        let m = mouse()
+        # klik på en pige
+        for i in range(0, 5) {
+            if m[0] > pige_x(i) - 80 and m[0] < pige_x(i) + 80 and m[1] > 230 and m[1] < 440 {
+                menu_pige = i
+                spil(s_skift)
+            }
+        }
+        # klik på et menupunkt
+        let bx = menu_bokse()
+        for k in range(0, 4) {
+            if m[0] >= bx[k][0] and m[0] <= bx[k][0] + bx[k][1] and m[1] >= MENU_Y and m[1] <= MENU_Y + 44 {
+                menu_valg = k
+                vælg = true
+            }
+        }
+    }
+    if vælg {
+        if menu_valg == 0 { nyt_spil() }
+        else if menu_valg == 1 {
+            menu_bane = menu_bane + 1
+            if menu_bane > min(nået, BANER.len - 1) { menu_bane = 0 }
+        } else if menu_valg == 2 { lyd = not lyd }
+        else { return true }
+    }
+    return false
+}
+
+fn tegn_menu() {
+    rect(0, 0, W, H, "#0d0424d8")
+    # lyskegler fra loftet
+    let lx = pige_x(menu_pige)
+    polygon([[lx - 30, 0], [lx + 30, 0], [lx + 110, 440], [lx - 110, 440]], "#ffe6ff22")
+    polygon([[180, 0], [220, 0], [W / 2, 440], [W / 2 - 60, 440]], "#ff4fd812")
+    polygon([[W - 220, 0], [W - 180, 0], [W / 2 + 60, 440], [W / 2, 440]], "#4fd8ff12")
+    # logoet, stort
+    let lb = 520
+    let lh = 146
+    draw(B_LOGO, W / 2 - lb / 2, 52 + sin(t * 2) * 3, lb, lh)
+    # scenen
+    rect(60, 432, W - 120, 10, "#ff4fd8")
+    rect(60, 442, W - 120, 6, "#7a5cff")
+    let k = 0
+    while k < 24 {
+        let f = GULV[(k + int(t * 3)) % 6]
+        rect(64 + k * 43, 434, 38, 6, f)
+        k += 1
+    }
+    # de fem piger: den valgte danser, de andre står og vipper
+    for i in range(0, 5) {
+        let x = pige_x(i)
+        let fl = BIL[i]
+        let b = fl[0]
+        let hop = 0
+        if i == menu_pige {
+            if fl.len > 1 { b = fl[int(t * 12) % fl.len] }
+            hop = int(abs(sin(t * 6)) * -14)
+            circle(x, 430, 70, "#ff4fd830")
+        } else {
+            hop = int(sin(t * 3 + i) * 3)
+        }
+        let s = image_size(b)
+        let hh = 150
+        if i != menu_pige { hh = 128 }
+        let bb = s[0] * hh / s[1]
+        draw(b, x - bb / 2, 432 - hh + hop, bb, hh)
+        let f = "#ffffff80"
+        if i == menu_pige { f = FARVE[i] }
+        if i == 2 {
+            fe_cam = 0.0
+            tegn_fe_gnister(0)
+            feer(x, 432 - hh / 2 + hop, 1.3)
+        }
+        let nt = "{i + 1} {VIS[i]}"
+        text(x - text_width(nt, 1) / 2, 452, nt, f, 1)
+    }
+    # den valgte piges evne
+    let ev = "{VIS[menu_pige]} — {EVNE[menu_pige]}"
+    round_rect(W / 2 - text_width(ev, 2) / 2 - 20, 466, text_width(ev, 2) + 40, 44, 12, "#1a0b3d")
+    outline(W / 2 - text_width(ev, 2) / 2 - 20, 466, text_width(ev, 2) + 40, 44, FARVE[menu_pige])
+    text(W / 2 - text_width(ev, 2) / 2, 472, ev, FARVE[menu_pige], 2)
+    # menupunkterne
+    let pk = menu_punkter()
+    let bx = menu_bokse()
+    for k2 in range(0, 4) {
+        let x = bx[k2][0]
+        let b = bx[k2][1]
+        if k2 == menu_valg {
+            round_rect(x - 3, MENU_Y - 3, b + 6, 50, 14, "#ffffff")
+            round_rect(x, MENU_Y, b, 44, 12, "#ff4fd8")
+            text(x + 20, MENU_Y + 6, pk[k2], "#ffffff", 2)
+        } else {
+            round_rect(x, MENU_Y, b, 44, 12, "#2a1150")
+            outline(x, MENU_Y, b, 44, "#7a5cff")
+            text(x + 20, MENU_Y + 6, pk[k2], "#d8c8ff", 2)
+        }
+    }
+    midt(588, "op/ned: menu · venstre/højre: vælg pige (eller level) · Enter: vælg", "#bfa8ff", 1)
+    midt(610, "I spillet: <- -> løb · mellemrum hop · X evne · 1-5 / Q E skift pige", "#bfa8ff", 1)
+    let rk = "REKORD {rekord}"
+    text(W - text_width(rk, 1) - 20, 20, rk, "#ffd84a", 1)
+}
+
+# touch-knapperne vises på mobil/tablet (eller med FP_TOUCH=1)
+let AUTO = env("FP_AUTO", "") == "1"
+let VIS_TOUCH = env("FP_TOUCH", "") == "1" or env("TERMUX_VERSION", "") != "" or env("ANDROID_ROOT", "") != ""
+
+# skærmbillede til test:  FP_SKUD=billede.png FP_TILSTAND=spil dsh fancy-panic.Dash
+let skud = env("FP_SKUD", "")
+let skud_n = 0
+hent_bane(0)
+px = start_x
+py = check_y
+if env("FP_BANE", "") != "" { bane = int(env("FP_BANE", "0")) }
+if env("FP_TILSTAND", "") == "spil" { start_bane() }
+if env("FP_X", "") != "" {
+    px = int(env("FP_X", "0")) * T + 0.0
+    cam = px - W * 0.4
+}
+
+while frame() {
+    let dt = min(delta(), 0.033)
+    if key("esc") { break }
+    if pressed("m") { lyd = not lyd }
+    if tilstand == "spil" and pressed("p") { pause = not pause }
+    t += dt
+    if tilstand == "spil" and not pause {
+        opdater(dt)
+    } else if tilstand == "klar" {
+        klar_t += dt
+        if klar_t > 1.0 and (pressed("enter") or pressed("space") or clicked()) {
+            bane += 1
+            if bane > nået and bane < BANER.len {
+                nået = bane
+                gem()
+            }
+            if bane >= BANER.len {
+                tilstand = "vundet"
+                if score > rekord { rekord = score }
+                gem()
+            } else {
+                # en ny bane giver hver levende pige et hjerte tilbage
+                for i in range(0, 5) {
+                    if hjerter[i] > 0 { hjerter[i] = min(3, hjerter[i] + 1) }
+                }
+                start_bane()
+            }
+        }
+    } else if tilstand == "start" {
+        if menu_input() { break }
+    } else if tilstand != "spil" {
+        if pressed("enter") or pressed("space") or clicked() { tilstand = "start" }
+    }
+    # gnister og point-tekster
+    let ng = []
+    for g in gnister {
+        g.x += g.vx * dt
+        g.y += g.vy * dt
+        g.vy += 900 * dt
+        g.t -= dt
+        if g.t > 0 { ng.push(g) }
+    }
+    gnister = ng
+    let np = []
+    for p in pops {
+        p.y -= 50 * dt
+        p.t -= dt
+        if p.t > 0 { np.push(p) }
+    }
+    pops = np
+
+    tegn_alt()
+    if tilstand == "start" {
+        tegn_menu()
+    } else if tilstand == "klar" {
+        boks(180, 240)
+        midt(210, "LEVEL {bane + 1} KLARET!", "#7dff7a", 4)
+        midt(280, BANER[bane].navn, "#ffd84a", 2)
+        midt(320, "+1000 · Score {score} · Glitter x{glitter}", "#ffffff", 2)
+        if klar_t > 1.0 { midt(370, "ENTER: næste level", "#bfe6ff", 2) }
+    } else if tilstand == "slut" {
+        boks(180, 240)
+        midt(210, "GAME OVER", "#ff6a7a", 4)
+        midt(280, "Alle fem piger er ude …", "#ffffff", 2)
+        midt(320, "Score {score} · Rekord {rekord}", "#ffd84a", 2)
+        midt(370, "ENTER: prøv igen", "#bfe6ff", 2)
+    } else if tilstand == "vundet" {
+        boks(150, 300)
+        midt(180, "FANCY PANIC REDDEDE GLITTERET!", "#ff4fd8", 3)
+        midt(240, "Club Fancy Panic kan danse igen!", "#ffffff", 2)
+        midt(290, "Score {score} · Glitter x{glitter}", "#ffd84a", 2)
+        midt(330, "Rekord {rekord}", "#ffd84a", 2)
+        midt(390, "ENTER: spil igen", "#bfe6ff", 2)
+    } else if pause {
+        boks(260, 100)
+        midt(296, "PAUSE", "#ffffff", 3)
+    }
+    if tilstand == "spil" and not pause {
+        if int(floor(px / T)) < 6 { midt(TOP + 110, "LEVEL {bane + 1} — {BANER[bane].navn}", "#ffffff", 2) }
+    }
+    if skud != "" {
+        skud_n += 1
+        if skud_n == int(env("FP_N", "60")) {
+            print("px={int(px / T)} py={int(py)} hjerter={hjerter} score={score} tilstand={tilstand} bane={bane}")
+            if boss != nil { print("boss x={int(boss.x / T)} hp={boss.hp} fase={boss.fase} v={boss.v} lås={arena_lås} arena={int(arena_x / T)}") }
+            screenshot(skud)
+            break
+        }
+    }
+}

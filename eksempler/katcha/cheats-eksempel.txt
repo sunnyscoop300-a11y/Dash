@@ -1,0 +1,10 @@
+# Katchas kodebog — kopiér til ~/.katcha/cheats.txt og ret adresserne til dit spil.
+# Formatet er GameShark: 80 = skriv 16 bit, 30 = skriv 8 bit,
+# D0/D1 = kun næste linje hvis 16 bit er lig med/forskellig fra, E0 = 8 bit lig med.
+
+# MONEY MAX
+800A1234 FFFF
+# INVINCIBLE
+800A2000 0063
+# KATCHA MODE
+300A3000 0001

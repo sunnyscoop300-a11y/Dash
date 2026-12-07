@@ -1,0 +1,733 @@
+# katcha/gpu.Dash — GPU'en: GP0/GP1, trekanter, rektangler, linjer og VRAM
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── GPU ─────────────────────────
+
+let GPB = bytes(16 * 4)    # kommandoens ord
+let GHIST = bytes(256 * 4) # --log: GP0-kommandoer pr. sekund
+let st_px = 0              # --log: pixels tegnet
+let st_dma = bytes(7 * 4)  # --log: DMA-kørsler pr. kanal
+let GTEH = bytes(64 * 4)   # --log: GTE-kommandoer
+let st_col = 0             # --log: lyseste hjørnefarve i polygonerne (r+g+b)
+let st_fill = ""
+let st_quad = ""
+let trace_on = false       # --log: kommando-rækkefølgen i ét billede
+let trace = ""
+let trace_n = 0
+let trace_done = false
+let trace_pkt = 0          # pakken, DMA2 er ved
+let chain = ""
+let gp_n = 0
+let gp_need = 0
+let gp_mode = 0            # 0 kommando, 1 CPU→VRAM-data, 2 polyline
+let tp_x = 0
+let tp_y = 0
+let tp_semi = 0
+let tp_depth = 0
+let clut_x = 0
+let clut_y = 0
+let dither = false
+let draw_disp = false
+let tex_off = false
+let tw_mx = 0
+let tw_my = 0
+let tw_ox = 0
+let tw_oy = 0
+let da_l = 0
+let da_t = 0
+let da_r = 0
+let da_b = 0
+let off_x = 0
+let off_y = 0
+let mask_set = false
+let mask_chk = false
+let disp_x = 0
+let disp_y = 0
+let dmode = 0
+let disp_off = true
+let dma_dir = 0
+let gpu_irq = false
+let odd = 0
+let gpu_info = 0
+let tx_x = 0
+let tx_y = 0
+let tx_w = 0
+let tx_h = 0
+let tx_i = 0
+let tx_n = 0
+let rx_x = 0
+let rx_y = 0
+let rx_w = 0
+let rx_h = 0
+let rx_i = 0
+let rx_n = 0
+let pl_gour = false
+let pl_semi = false
+let pl_col = 0
+let pl_next = 0
+let pl_want_col = false
+let pl_have = false
+let pl_x = 0
+let pl_y = 0
+
+fn s11(v) {
+    return ((v & 0x7ff) ^ 0x400) - 0x400
+}
+
+fn gpu_reset() {
+    gp_n = 0
+    gp_mode = 0
+    tp_x = 0
+    tp_y = 0
+    tp_semi = 0
+    tp_depth = 0
+    dither = false
+    draw_disp = false
+    tex_off = false
+    tw_mx = 0
+    tw_my = 0
+    tw_ox = 0
+    tw_oy = 0
+    da_l = 0
+    da_t = 0
+    da_r = 0
+    da_b = 0
+    off_x = 0
+    off_y = 0
+    mask_set = false
+    mask_chk = false
+    disp_x = 0
+    disp_y = 0
+    dmode = 0
+    disp_off = true
+    dma_dir = 0
+    gpu_irq = false
+}
+
+fn gpu_stat() {
+    let s = tp_x | (tp_y << 4) | (tp_semi << 5) | (tp_depth << 7)
+    if dither { s = s | 0x200 }
+    if draw_disp { s = s | 0x400 }
+    if mask_set { s = s | 0x800 }
+    if mask_chk { s = s | 0x1000 }
+    if tex_off { s = s | 0x8000 }
+    s = s | ((dmode >> 6) & 1) << 16 | (dmode & 3) << 17
+    # bit 19 (480 linjer) meldes som 0, ellers venter BIOS'en på bit 31
+    s = s | ((dmode >> 3) & 7) << 20
+    if disp_off { s = s | 0x800000 }
+    if gpu_irq { s = s | 0x1000000 }
+    if dma_dir == 1 or dma_dir == 2 or dma_dir == 3 { s = s | 0x2000000 }
+    s = s | 0x1c000000 | dma_dir << 29 | odd << 31
+    return s
+}
+
+fn disp_w() {
+    if (dmode & 0x40) != 0 { return 368 }
+    let h = dmode & 3
+    if h == 0 { return 256 }
+    if h == 1 { return 320 }
+    if h == 2 { return 512 }
+    return 640
+}
+
+fn disp_h() {
+    if (dmode & 0x24) == 0x24 { return 480 }
+    return 240
+}
+
+fn vaddr(x, y) {
+    return ((y & 511) * 1024 + (x & 1023)) * 2
+}
+
+fn blend(b, f) {
+    # 5-bit-kanaler efter tp_semi
+    let r = 0
+    if tp_semi == 0 { r = (b + f) >> 1 }
+    else if tp_semi == 1 { r = imin(b + f, 31) }
+    else if tp_semi == 2 { r = imax(b - f, 0) }
+    else { r = imin(b + (f >> 2), 31) }
+    return r
+}
+
+fn plot(x, y, c, semi) {
+    st_px += 1
+    let o = vaddr(x, y)
+    if mask_chk {
+        if (rd16(VRAM, o) & 0x8000) != 0 { return }
+    }
+    if semi {
+        let b = rd16(VRAM, o)
+        let r = blend(b & 31, c & 31)
+        let g = blend((b >> 5) & 31, (c >> 5) & 31)
+        let bl = blend((b >> 10) & 31, (c >> 10) & 31)
+        c = (c & 0x8000) | r | g << 5 | bl << 10
+    }
+    if mask_set { c = c | 0x8000 }
+    wr16(VRAM, o, c)
+}
+
+# Et texel (16 bit) fra den aktuelle texture page; 0 = gennemsigtigt.
+fn texel(u, v) {
+    u = (u & ~(tw_mx * 8) | (tw_ox & tw_mx) * 8) & 0xff
+    v = (v & ~(tw_my * 8) | (tw_oy & tw_my) * 8) & 0xff
+    let ty = tp_y * 256 + v
+    let tx = tp_x * 64
+    if tp_depth == 0 {
+        let w = rd16(VRAM, vaddr(tx + (u >> 2), ty))
+        let i = (w >> ((u & 3) * 4)) & 15
+        return rd16(VRAM, vaddr(clut_x + i, clut_y))
+    }
+    if tp_depth == 1 {
+        let w = rd16(VRAM, vaddr(tx + (u >> 1), ty))
+        let i = (w >> ((u & 1) * 8)) & 255
+        return rd16(VRAM, vaddr(clut_x + i, clut_y))
+    }
+    return rd16(VRAM, vaddr(tx + u, ty))
+}
+
+# Texel × farve (128 = uændret), klippet til 5 bit.
+fn modulate(t, r, g, b) {
+    let tr = imin(((t & 31) * r) >> 7, 31)
+    let tg = imin((((t >> 5) & 31) * g) >> 7, 31)
+    let tb = imin((((t >> 10) & 31) * b) >> 7, 31)
+    return (t & 0x8000) | tr | tg << 5 | tb << 10
+}
+
+fn rgb15(r, g, b) {
+    return (r >> 3) | (g >> 3) << 5 | (b >> 3) << 10
+}
+
+# Én pixel af en primitiv: farve (r g b 0-255), evt. texel og gennemsigtighed.
+# fl: 1 gouraud · 2 textur · 4 semi · 8 rå textur
+fn shade(x, y, r, g, b, u, v, fl) {
+    if (fl & 2) != 0 {
+        let t = texel(u, v)
+        if t == 0 { return }
+        if (fl & 8) == 0 { t = modulate(t, r, g, b) }
+        plot(x, y, t, (fl & 4) != 0 and (t & 0x8000) != 0)
+    } else {
+        plot(x, y, rgb15(r, g, b), (fl & 4) != 0)
+    }
+}
+
+fn in_area(x, y) {
+    return x >= da_l and x <= da_r and y >= da_t and y <= da_b
+}
+
+# Trekant med kant-funktioner. c = 0xBBGGRR, t = u | v << 8.
+fn tri(x0, y0, c0, t0, x1, y1, c1, t1, x2, y2, c2, t2, fl) {
+    let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+    if area == 0 { return }
+    if area < 0 {
+        let sx = x1
+        let sy = y1
+        let sc = c1
+        let st = t1
+        x1 = x2
+        y1 = y2
+        c1 = c2
+        t1 = t2
+        x2 = sx
+        y2 = sy
+        c2 = sc
+        t2 = st
+        area = -area
+    }
+    let minx = imax(imin(x0, imin(x1, x2)), da_l)
+    let maxx = imin(imax(x0, imax(x1, x2)), da_r)
+    let miny = imax(imin(y0, imin(y1, y2)), da_t)
+    let maxy = imin(imax(y0, imax(y1, y2)), da_b)
+    if imax(x0, imax(x1, x2)) - imin(x0, imin(x1, x2)) > 1023 { return }
+    if imax(y0, imax(y1, y2)) - imin(y0, imin(y1, y2)) > 511 { return }
+    if minx > maxx or miny > maxy { return }
+    let a0 = y1 - y2
+    let b0 = x2 - x1
+    let a1 = y2 - y0
+    let b1 = x0 - x2
+    let a2 = y0 - y1
+    let b2 = x1 - x0
+    # PS1-reglen: kanter i højre/bund tegnes ikke (kun venstre/top)
+    let k0 = 1
+    let k1 = 1
+    let k2 = 1
+    if a0 > 0 or (a0 == 0 and b0 > 0) { k0 = 0 }
+    if a1 > 0 or (a1 == 0 and b1 > 0) { k1 = 0 }
+    if a2 > 0 or (a2 == 0 and b2 > 0) { k2 = 0 }
+    let r0 = c0 & 255
+    let g0 = (c0 >> 8) & 255
+    let bb0 = (c0 >> 16) & 255
+    let r1 = c1 & 255
+    let g1 = (c1 >> 8) & 255
+    let bb1 = (c1 >> 16) & 255
+    let r2 = c2 & 255
+    let g2 = (c2 >> 8) & 255
+    let bb2 = (c2 >> 16) & 255
+    if (fl & 1) == 0 {
+        r1 = r0
+        r2 = r0
+        g1 = g0
+        g2 = g0
+        bb1 = bb0
+        bb2 = bb0
+    }
+    let u0 = t0 & 255
+    let v0 = (t0 >> 8) & 255
+    let u1 = t1 & 255
+    let v1 = (t1 >> 8) & 255
+    let u2 = t2 & 255
+    let v2 = (t2 >> 8) & 255
+    let y = miny
+    while y <= maxy {
+        let w0 = a0 * (minx - x1) + b0 * (y - y1)
+        let w1 = a1 * (minx - x2) + b1 * (y - y2)
+        let w2 = a2 * (minx - x0) + b2 * (y - y0)
+        let x = minx
+        while x <= maxx {
+            if w0 >= k0 and w1 >= k1 and w2 >= k2 {
+                let r = (w0 * r0 + w1 * r1 + w2 * r2) // area
+                let g = (w0 * g0 + w1 * g1 + w2 * g2) // area
+                let b = (w0 * bb0 + w1 * bb1 + w2 * bb2) // area
+                let u = 0
+                let v = 0
+                if (fl & 2) != 0 {
+                    u = (w0 * u0 + w1 * u1 + w2 * u2) // area
+                    v = (w0 * v0 + w1 * v1 + w2 * v2) // area
+                }
+                shade(x, y, r, g, b, u, v, fl)
+            }
+            w0 += a0
+            w1 += a1
+            w2 += a2
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn gline(x0, y0, c0, x1, y1, c1, fl) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let n = imax(dx, -dx)
+    if imax(dy, -dy) > n { n = imax(dy, -dy) }
+    if n > 1023 { return }
+    let r0 = c0 & 255
+    let g0 = (c0 >> 8) & 255
+    let b0 = (c0 >> 16) & 255
+    let r1 = c1 & 255
+    let g1 = (c1 >> 8) & 255
+    let b1 = (c1 >> 16) & 255
+    if (fl & 1) == 0 {
+        r1 = r0
+        g1 = g0
+        b1 = b0
+    }
+    let i = 0
+    while i <= n {
+        let x = x0
+        let y = y0
+        let r = r0
+        let g = g0
+        let b = b0
+        if n > 0 {
+            x = x0 + (dx * i * 2 + n) // (2 * n)
+            y = y0 + (dy * i * 2 + n) // (2 * n)
+            r = r0 + (r1 - r0) * i // n
+            g = g0 + (g1 - g0) * i // n
+            b = b0 + (b1 - b0) * i // n
+        }
+        if in_area(x, y) { shade(x, y, r, g, b, 0, 0, fl & 4) }
+        i += 1
+    }
+}
+
+fn set_texpage(p) {
+    tp_x = p & 15
+    tp_y = (p >> 4) & 1
+    tp_semi = (p >> 5) & 3
+    tp_depth = (p >> 7) & 3
+    if tp_depth == 3 { tp_depth = 2 }
+}
+
+fn set_clut(c) {
+    clut_x = (c & 0x3f) * 16
+    clut_y = (c >> 6) & 0x1ff
+}
+
+fn gw(i) {
+    return rd32(GPB, i * 4)
+}
+
+fn vx(w) {
+    return s11(w) + off_x
+}
+
+fn vy(w) {
+    return s11(w >> 16) + off_y
+}
+
+fn draw_poly(op) {
+    if log_on {
+        let k = 0
+        while k < 4 {
+            let c = gw(k * 3)
+            let l = (c & 255) + ((c >> 8) & 255) + ((c >> 16) & 255)
+            if l > st_col and k * 3 < gp_need and (op & 0x14) == 0x14 { st_col = l }
+            k += 1
+        }
+        if op == 0x28 { st_quad = "farve {gw(0) & 0xffffff:06x} ({s11(gw(1))},{s11(gw(1) >> 16)}) ({s11(gw(2))},{s11(gw(2) >> 16)}) ({s11(gw(3))},{s11(gw(3) >> 16)}) ({s11(gw(4))},{s11(gw(4) >> 16)})" }
+    }
+    let quad = (op & 8) != 0
+    let tex = (op & 4) != 0
+    let gour = (op & 0x10) != 0
+    let fl = 0
+    if gour { fl = fl | 1 }
+    if tex { fl = fl | 2 }
+    if (op & 2) != 0 { fl = fl | 4 }
+    if (op & 1) != 0 { fl = fl | 8 }
+    let n = 3
+    if quad { n = 4 }
+    # ordenes plads: farve (gouraud, ikke den første), punkt, uv
+    let per = 1
+    if tex { per += 1 }
+    if gour { per += 1 }
+    let i = 0
+    let xs = [0, 0, 0, 0]
+    let ys = [0, 0, 0, 0]
+    let cs = [0, 0, 0, 0]
+    let ts = [0, 0, 0, 0]
+    let k = 0
+    while i < n {
+        if i == 0 {
+            cs[0] = gw(0) & 0xffffff
+            k = 1
+        } else if gour {
+            cs[i] = gw(k) & 0xffffff
+            k += 1
+        } else {
+            cs[i] = cs[0]
+        }
+        xs[i] = vx(gw(k))
+        ys[i] = vy(gw(k))
+        k += 1
+        if tex {
+            let t = gw(k)
+            ts[i] = t & 0xffff
+            if i == 0 { set_clut(t >> 16) }
+            if i == 1 { set_texpage(t >> 16) }
+            k += 1
+        }
+        i += 1
+    }
+    tri(xs[0], ys[0], cs[0], ts[0], xs[1], ys[1], cs[1], ts[1], xs[2], ys[2], cs[2], ts[2], fl)
+    if quad {
+        tri(xs[1], ys[1], cs[1], ts[1], xs[2], ys[2], cs[2], ts[2], xs[3], ys[3], cs[3], ts[3], fl)
+    }
+}
+
+fn draw_rect(op) {
+    let c = gw(0) & 0xffffff
+    let x0 = vx(gw(1))
+    let y0 = vy(gw(1))
+    let k = 2
+    let t = 0
+    let tex = (op & 4) != 0
+    if tex {
+        t = gw(2)
+        set_clut(t >> 16)
+        k = 3
+    }
+    let size = (op >> 3) & 3
+    let w = 1
+    let h = 1
+    if size == 0 {
+        w = gw(k) & 0x3ff
+        h = (gw(k) >> 16) & 0x1ff
+    } else if size == 2 {
+        w = 8
+        h = 8
+    } else if size == 3 {
+        w = 16
+        h = 16
+    }
+    let fl = 0
+    if tex { fl = fl | 2 }
+    if (op & 2) != 0 { fl = fl | 4 }
+    if (op & 1) != 0 { fl = fl | 8 }
+    let r = c & 255
+    let g = (c >> 8) & 255
+    let b = (c >> 16) & 255
+    let y = imax(y0, da_t)
+    let ye = imin(y0 + h - 1, da_b)
+    let xs = imax(x0, da_l)
+    let xe = imin(x0 + w - 1, da_r)
+    while y <= ye {
+        let x = xs
+        while x <= xe {
+            shade(x, y, r, g, b, (t & 255) + x - x0, ((t >> 8) & 255) + y - y0, fl)
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn fill_rect() {
+    let c = gw(0)
+    if log_on { st_fill = "farve {c & 0xffffff:06x} ({gw(1) & 0x3f0},{(gw(1) >> 16) & 0x1ff}) {gw(2) & 0x3ff}x{(gw(2) >> 16) & 0x1ff}" }
+    let col = rgb15(c & 255, (c >> 8) & 255, (c >> 16) & 255)
+    let x0 = gw(1) & 0x3f0
+    let y0 = (gw(1) >> 16) & 0x1ff
+    let w = ((gw(2) & 0x3ff) + 15) & ~15
+    let h = (gw(2) >> 16) & 0x1ff
+    let y = 0
+    while y < h {
+        let x = 0
+        while x < w {
+            wr16(VRAM, vaddr(x0 + x, y0 + y), col)
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn copy_vram() {
+    let sx = gw(1) & 0x3ff
+    let sy = (gw(1) >> 16) & 0x1ff
+    let dx = gw(2) & 0x3ff
+    let dy = (gw(2) >> 16) & 0x1ff
+    let w = ((gw(3) - 1) & 0x3ff) + 1
+    let h = (((gw(3) >> 16) - 1) & 0x1ff) + 1
+    let y = 0
+    while y < h {
+        let x = 0
+        while x < w {
+            let p = rd16(VRAM, vaddr(sx + x, sy + y))
+            if mask_set { p = p | 0x8000 }
+            wr16(VRAM, vaddr(dx + x, dy + y), p)
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn vram_in(p) {
+    let x = tx_x + tx_i % tx_w
+    let y = tx_y + tx_i // tx_w
+    if mask_set { p = p | 0x8000 }
+    wr16(VRAM, vaddr(x, y), p)
+    tx_i += 1
+    if tx_i >= tx_n { gp_mode = 0 }
+}
+
+fn vram_out() {
+    if rx_i >= rx_n { return 0 }
+    let x = rx_x + rx_i % rx_w
+    let y = rx_y + rx_i // rx_w
+    rx_i += 1
+    return rd16(VRAM, vaddr(x, y))
+}
+
+fn gpu_read() {
+    if rx_i < rx_n {
+        let a = vram_out()
+        let b = vram_out()
+        return a | b << 16
+    }
+    return gpu_info
+}
+
+# Hvor mange ord en GP0-kommando fylder (-1 = polyline, slutter med 0x5xxx5xxx).
+fn gp0_len(w) {
+    let op = (w >> 24) & 255
+    if op >= 0x20 and op < 0x40 {
+        let n = 3
+        if (op & 8) != 0 { n = 4 }
+        let k = 1 + n
+        if (op & 4) != 0 { k += n }
+        if (op & 0x10) != 0 { k += n - 1 }
+        return k
+    }
+    if op >= 0x40 and op < 0x60 {
+        if (op & 8) != 0 { return -1 }
+        if (op & 0x10) != 0 { return 4 }
+        return 3
+    }
+    if op >= 0x60 and op < 0x80 {
+        let k = 2
+        if (op & 4) != 0 { k += 1 }
+        if ((op >> 3) & 3) == 0 { k += 1 }
+        return k
+    }
+    if op == 2 { return 3 }
+    if op >= 0x80 and op < 0xa0 { return 4 }
+    if op >= 0xa0 and op < 0xe0 { return 3 }
+    return 1
+}
+
+fn gp0_exec() {
+    let w = gw(0)
+    let op = (w >> 24) & 255
+    let v = w & 0xffffff
+    if op >= 0x20 and op < 0x40 {
+        draw_poly(op)
+    } else if op >= 0x40 and op < 0x60 {
+        let fl = 0
+        if (op & 0x10) != 0 { fl = 1 }
+        if (op & 2) != 0 { fl = fl | 4 }
+        if fl & 1 != 0 {
+            gline(vx(gw(1)), vy(gw(1)), v, vx(gw(3)), vy(gw(3)), gw(2) & 0xffffff, fl)
+        } else {
+            gline(vx(gw(1)), vy(gw(1)), v, vx(gw(2)), vy(gw(2)), v, fl)
+        }
+    } else if op >= 0x60 and op < 0x80 {
+        draw_rect(op)
+    } else if op == 0x02 {
+        fill_rect()
+    } else if op >= 0x80 and op < 0xa0 {
+        copy_vram()
+    } else if op >= 0xa0 and op < 0xc0 {
+        tx_x = gw(1) & 0x3ff
+        tx_y = (gw(1) >> 16) & 0x1ff
+        tx_w = ((gw(2) - 1) & 0x3ff) + 1
+        tx_h = (((gw(2) >> 16) - 1) & 0x1ff) + 1
+        tx_i = 0
+        tx_n = tx_w * tx_h
+        gp_mode = 1
+    } else if op >= 0xc0 and op < 0xe0 {
+        rx_x = gw(1) & 0x3ff
+        rx_y = (gw(1) >> 16) & 0x1ff
+        rx_w = ((gw(2) - 1) & 0x3ff) + 1
+        rx_h = (((gw(2) >> 16) - 1) & 0x1ff) + 1
+        rx_i = 0
+        rx_n = rx_w * rx_h
+    } else if op == 0xe1 {
+        set_texpage(v)
+        dither = (v & 0x200) != 0
+        draw_disp = (v & 0x400) != 0
+        tex_off = (v & 0x800) != 0
+    } else if op == 0xe2 {
+        tw_mx = v & 31
+        tw_my = (v >> 5) & 31
+        tw_ox = (v >> 10) & 31
+        tw_oy = (v >> 15) & 31
+    } else if op == 0xe3 {
+        da_l = v & 0x3ff
+        da_t = (v >> 10) & 0x1ff
+    } else if op == 0xe4 {
+        da_r = v & 0x3ff
+        da_b = (v >> 10) & 0x1ff
+    } else if op == 0xe5 {
+        off_x = s11(v)
+        off_y = s11(v >> 11)
+    } else if op == 0xe6 {
+        mask_set = (v & 1) != 0
+        mask_chk = (v & 2) != 0
+    } else if op == 0x1f {
+        gpu_irq = true
+        irq(1)
+    }
+}
+
+fn polyline(w) {
+    if pl_have and (w & 0xf000f000) == 0x50005000 {
+        gp_mode = 0
+        return
+    }
+    if pl_want_col {
+        pl_next = w & 0xffffff
+        pl_want_col = false
+        return
+    }
+    let x = vx(w)
+    let y = vy(w)
+    let fl = 0
+    if pl_gour { fl = 1 }
+    if pl_semi { fl = fl | 4 }
+    if pl_have { gline(pl_x, pl_y, pl_col, x, y, pl_next, fl) }
+    pl_x = x
+    pl_y = y
+    pl_have = true
+    if pl_gour {
+        pl_col = pl_next
+        pl_want_col = true
+    }
+}
+
+fn gp0(w) {
+    if gp_mode == 1 {
+        vram_in(w & 0xffff)
+        if gp_mode == 1 { vram_in(w >> 16) }
+        return
+    }
+    if gp_mode == 2 {
+        polyline(w)
+        return
+    }
+    if gp_n == 0 {
+        if log_on {
+            let op = (w >> 24) & 255
+            wr32(GHIST, op * 4, rd32(GHIST, op * 4) + 1)
+            if trace_on {
+                trace_n += 1
+                if op != 0xe2 and op != 0x3c and op != 0x34 and op != 0x3e and trace.len < 3000 {
+                    trace = trace + " #{trace_n}:{op:02x}@{trace_pkt:x}"
+                }
+            }
+        }
+        gp_need = gp0_len(w)
+        if gp_need < 0 {
+            let op = (w >> 24) & 255
+            pl_gour = (op & 0x10) != 0
+            pl_semi = (op & 2) != 0
+            pl_col = w & 0xffffff
+            pl_next = pl_col
+            pl_want_col = false
+            pl_have = false
+            gp_mode = 2
+            return
+        }
+    }
+    wr32(GPB, gp_n * 4, w)
+    gp_n += 1
+    if gp_n >= gp_need {
+        gp_n = 0
+        gp0_exec()
+    }
+}
+
+fn gp1(w) {
+    let op = (w >> 24) & 0x3f
+    let v = w & 0xffffff
+    match op {
+        0x00 => {
+            gpu_reset()
+        }
+        0x01 => {
+            gp_n = 0
+            gp_mode = 0
+        }
+        0x02 => {
+            gpu_irq = false
+        }
+        0x03 => {
+            disp_off = (v & 1) != 0
+        }
+        0x04 => {
+            dma_dir = v & 3
+        }
+        0x05 => {
+            disp_x = v & 0x3fe
+            disp_y = (v >> 10) & 0x1ff
+        }
+        0x08 => {
+            dmode = v
+        }
+        0x10 => {
+            let k = v & 7
+            if k == 2 { gpu_info = tw_mx | tw_my << 5 | tw_ox << 10 | tw_oy << 15 }
+            if k == 3 { gpu_info = da_l | da_t << 10 }
+            if k == 4 { gpu_info = da_r | da_b << 10 }
+            if k == 5 { gpu_info = (off_x & 0x7ff) | (off_y & 0x7ff) << 11 }
+            if k == 7 { gpu_info = 2 }
+        }
+    }
+}

@@ -1,0 +1,31 @@
+#!/usr/bin/env dsh
+# splash.Dash — Dash løber så hurtigt hen over vandet, at han aldrig synker 🌊
+#
+#   dsh eksempler/splash.Dash
+#
+# splash x in liste { … } er en parallel løkke: hver gang i løkken kører i sin
+# egen løber (proces), én løber pr. CPU-kerne. Det er det samme som
+# "for x in liste parallel N", bare med N = antal kerner.
+#
+# Løberne har hver deres kopi af variablerne: det de ændrer, kommer ikke
+# tilbage til hovedprogrammet. Brug dem til at lave noget — filer, kommandoer,
+# output — ikke til at lægge tal sammen.
+
+let opgaver = range(0, 8)
+
+print("🐢 almindelig for-løkke: 8 opgaver á 1 sekund …")
+for n in opgaver {
+    sleep 1
+}
+
+print("🌊 splash: de samme 8 opgaver …")
+splash n in opgaver {
+    sleep 1
+    print("   løber {n} er i mål")
+}
+
+# vil du selv bestemme antallet af løbere:
+splash n in opgaver parallel 2 {
+    sleep 0.5
+}
+print("✔ færdig — splash brugte én løber pr. CPU-kerne")

@@ -225,9 +225,11 @@ type par = struct {
 };
 
 fn par_begin(n: i64, line: int) (par | failed) = {
-	if (n < 1) return die(line, "'parallel' skal have et heltal ≥ 1");
+	if (n < 0) return die(line, "'parallel' skal have et heltal ≥ 1");
 	flush_out();
-	return par { n = n: size, t0 = time::now(time::clock::MONOTONIC), ... };
+	// 0 (splash): én løber pr. CPU-kerne
+	const nn: size = if (n == 0) kerner() else n: size;
+	return par { n = nn, t0 = time::now(time::clock::MONOTONIC), ... };
 };
 
 // true i løberen (barnet), false i hovedprogrammet

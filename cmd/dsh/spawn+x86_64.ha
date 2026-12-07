@@ -4,6 +4,7 @@
 use errors;
 use os::exec;
 use rt;
+use sys;
 use types::c;
 
 @symbol("dsh_vfork_exec") fn vfork_exec(
@@ -45,4 +46,4 @@ fn spawn(sp: *spawnspec) (exec::process | spawn_err) = {
 	return r: int: exec::process;
 };
 
-fn spawn_strerror(e: spawn_err) const str = errors::strerror(errors::errno(e: rt::errno));
+fn spawn_strerror(e: spawn_err) const str = errors::strerror(errors::errno(e: sys::errno));

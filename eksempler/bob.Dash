@@ -58,10 +58,48 @@ fn uden_hash(t) {
     return r.trim()
 }
 
-fn hash(fil) {
+fn hash1(fil) {
     let ud = $(try sha256sum $fil 2> /dev/null)
     if ud == "" { return "" }
     return ud.split(" ")[0]
+}
+
+# filerne et program henter ind med sprint "x" / import "x" (også deres egne)
+fn med_filer(fil) {
+    let alle = [fil]
+    let i = 0
+    while i < alle.len and i < 50 {
+        let f = alle[i]
+        i += 1
+        if not exists(f) { continue }
+        let mappe = "."
+        if f.contains("/") {
+            let d = f.split("/")
+            let st = []
+            for k in range(d.len - 1) { st.push(d[k]) }
+            mappe = st.join("/")
+        }
+        for l in read(f).lines() {
+            let t = l.trim()
+            if (t.starts_with("sprint \"") or t.starts_with("import \"")) and t.split("\"").len >= 3 {
+                let navn = t.split("\"")[1]
+                let sti = navn
+                if navn.starts_with("~/") { sti = HJEM + navn.replace("~", "") }
+                else if not navn.starts_with("/") { sti = mappe + "/" + navn }
+                if not sti.ends_with(".Dash") { sti = sti + ".Dash" }
+                if not alle.contains(sti) { alle.push(sti) }
+            }
+        }
+    }
+    return alle
+}
+
+# programmets "fingeraftryk": hovedfilen + alle filer den henter ind, så Bob også
+# ser en opdatering, når kun fx fishout/fisk.Dash er ændret
+fn hash(fil) {
+    let dele = []
+    for f in med_filer(fil) { dele.push(hash1(f)) }
+    return dele.join(" ")
 }
 
 let FARVER = ["#e8a33a", "#f07030", "#c060d0", "#62a548", "#4080e0", "#3aa0a0", "#d04a6a", "#8a6ad0"]
@@ -217,7 +255,9 @@ fn genvej(p) {
         ikon = "{IKONER}/dash-{p.id}.png"
     }
     # JJGui giver vinduet app id "dash-<navn>", så filen hedder det samme
-    let d = "[Desktop Entry]\nType=Application\nName={p.navn}\nComment={p.om}\nExec={BIN}/{p.id}\nIcon={ikon}\nStartupWMClass=dash-{p.id}\nTerminal=false\nCategories={kat}\n"
+    let term = "true"
+    if p.gui { term = "false" }
+    let d = "[Desktop Entry]\nType=Application\nName={p.navn}\nComment={p.om}\nExec={BIN}/{p.id}\nIcon={ikon}\nStartupWMClass=dash-{p.id}\nTerminal={term}\nCategories={kat}\n"
     mkdir -p $APPS
     rm -f "{APPS}/bob-{p.id}.desktop"
     write("{APPS}/dash-{p.id}.desktop", d)
@@ -456,8 +496,8 @@ fn status_knapper(p, x, y, w) {
         if p.gui {
             if knap(x, y, hw, 30, "Åbn", "#3aa0a0", true) { åbn(p) }
         } else {
-            round_rect(x, y, hw, 30, 10, "#e0d4b8")
-            text(x + (hw - text_width("i terminal", 1)) / 2, y + 7, "i terminal", "#7a6a50", 1)
+            # terminal-programmer (fx Moon) åbner i et terminalvindue
+            if knap(x, y, hw, 30, "Åbn", "#3aa0a0", true) { åbn_terminal(p) }
         }
         if knap(x + hw + 8, y, hw, 30, "Fjern", "#a04a3a", fri) { fjern(p) }
     }
@@ -636,6 +676,27 @@ fn sys_kald(t, prog) {
     if navn == "tilix" or navn == "terminator" { return [t, "-e", prog.join(" ")] }
     for d in prog { start.push(d) }
     return start
+}
+
+# terminal-programmer: et lille Dash-script kører programmet og venter på Enter,
+# så vinduet ikke lukker, før du har læst hvad der skete
+fn åbn_terminal(p) {
+    let term = sys_terminal()
+    if term == "" {
+        bob_siger = "Jeg fandt ingen terminal. Sæt BOB_TERMINAL=din-terminal."
+        return nil
+    }
+    mkdir -p $SYS_TMP
+    let f = "{SYS_TMP}/åbn-{p.id}.Dash"
+    let s = ["# {p.navn} (startet af Bob)",
+             "try {BIN}/{p.id}",
+             "echo \"\"",
+             "input(\"\\e[2mTryk Enter for at lukke\\e[0m \")"]
+    write(f, s.join("\n") + "\n")
+    let kald = sys_kald(term, [DSH, f])
+    $kald < /dev/null > /dev/null 2> /dev/null &
+    bob_siger = "{p.navn} åbner i terminalen!"
+    bob_glad = 2.0
 }
 
 fn sys_opdater() {

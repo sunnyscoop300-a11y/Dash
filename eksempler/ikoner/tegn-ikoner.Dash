@@ -265,7 +265,128 @@ fn mini_cloud() {
     text(128 - text_width("CLOUD", 3) / 2, 206, "CLOUD", "#e6ccff", 3)
 }
 
-let ikoner = ["boxman", "cube-runner", "jj-demo", "nonbiri", "serietracker", "bob", "wt-mini", "fishout", "mini-player", "mini-cloud", "up-mini-video"]
+fn mini_image() {
+    clear("#0d0714")
+    # en bunke billeder, det øverste med bjerge og en sol
+    round_rect(48, 40, 168, 136, 14, "#26173a")
+    round_rect(36, 52, 176, 140, 14, "#7a2ee0")
+    round_rect(46, 62, 156, 120, 8, "#08040d")
+    circle(160, 94, 14, "#e6ccff")
+    polygon([[54, 174], [102, 106], [150, 174]], "#a64dff")
+    polygon([[118, 174], [154, 128], [194, 174]], "#7a2ee0")
+    round_rect(36, 200, 184, 46, 14, "#7a2ee0")
+    text(128 - text_width("IMAGE", 3) / 2, 206, "IMAGE", "#e6ccff", 3)
+}
+
+fn up_cast() {
+    clear("#0d0714")
+    # et TV med cast-buer nederst til venstre på skærmen
+    round_rect(28, 44, 200, 128, 18, "#a64dff")
+    round_rect(40, 56, 176, 104, 10, "#08040d")
+    rect(108, 172, 40, 14, "#7a2ee0")
+    round_rect(80, 184, 96, 10, 5, "#7a2ee0")
+    let cx = 56
+    let cy = 148
+    circle(cx, cy, 6, "#e6ccff")
+    for r in [20, 32, 44] {
+        for t in [0, 1, 2, 3] {
+            let rr = float(r + t)
+            let k = 0
+            while k < 30 {
+                let a1 = 3.14159 / 2.0 * float(k) / 30.0
+                let a2 = 3.14159 / 2.0 * float(k + 1) / 30.0
+                line(cx + int(rr * cos(a1)), cy - int(rr * sin(a1)), cx + int(rr * cos(a2)), cy - int(rr * sin(a2)), "#e6ccff")
+                k += 1
+            }
+        }
+    }
+    polygon([[140, 82], [140, 134], [184, 108]], "#e6ccff")
+    round_rect(36, 200, 184, 46, 14, "#7a2ee0")
+    text(128 - text_width("CAST", 3) / 2, 206, "CAST", "#e6ccff", 3)
+}
+
+fn mini_muse() {
+    clear("#0d0714")
+    # en mus (pil) med en lille stjerne-tryllestav ved siden af
+    polygon([[70, 36], [70, 166], [102, 136], [126, 184], [146, 174], [124, 128], [164, 128]], "#08040d")
+    polygon([[78, 54], [78, 150], [102, 127], [128, 172], [136, 168], [112, 121], [146, 121]], "#e6ccff")
+    line(150, 150, 206, 98, "#7a2ee0")
+    line(151, 151, 207, 99, "#7a2ee0")
+    line(152, 152, 208, 100, "#a64dff")
+    polygon([[204, 62], [212, 84], [234, 86], [216, 100], [222, 122], [204, 110], [186, 122], [192, 100], [174, 86], [196, 84]], "#a64dff")
+    round_rect(36, 200, 184, 46, 14, "#7a2ee0")
+    text(128 - text_width("MUSE", 3) / 2, 206, "MUSE", "#e6ccff", 3)
+}
+
+# ── Mayonaka TV: et gammelt tv med sne på Midnight Channel, gult og sort ─
+fn mayonaka() {
+    clear("#ffe100")
+    # sorte skrå striber i hjørnet
+    for i in range(6) {
+        let x = 150 + i * 26
+        polygon([[x, 0], [x + 12, 0], [x - 40, 60], [x - 52, 60]], "#0b0b0c")
+    }
+    # regn
+    for i in range(18) {
+        let x = (i * 47) % 256
+        let y = (i * 83) % 200 + 40
+        line(x, y, x - 5, y + 18, "#0b0b0c50")
+    }
+    # antenner
+    polygon([[104, 74], [110, 74], [72, 26], [66, 26]], "#0b0b0c")
+    polygon([[146, 74], [152, 74], [190, 30], [184, 30]], "#0b0b0c")
+    circle(69, 26, 7, "#0b0b0c")
+    circle(187, 30, 7, "#0b0b0c")
+    # tv'et
+    round_rect(30, 72, 196, 136, 18, "#0b0b0c")
+    round_rect(44, 86, 136, 108, 12, "#2a2a2a")
+    # sne på skærmen
+    let gy = 0
+    while gy < 96 {
+        let gx = 0
+        while gx < 124 {
+            let g = 30 + random(150)
+            rect(50 + gx, 92 + gy, 6, 6, "#{g:02x}{g:02x}{g:02x}")
+            gx += 6
+        }
+        gy += 6
+    }
+    # knapper
+    circle(204, 112, 10, "#ffe100")
+    circle(204, 146, 10, "#ffe100")
+    rect(194, 172, 20, 4, "#ffe100")
+    rect(194, 180, 20, 4, "#ffe100")
+    # navneskilt
+    rect(0, 214, 256, 42, "#0b0b0c")
+    text(128 - text_width("MAYONAKA", 2) / 2, 220, "MAYONAKA", "#ffe100", 2)
+}
+
+# ── PHANTOM PAD: en controller på rødt og sort med skrå striber ─────
+fn phantom_pad() {
+    clear("#0d0d0f")
+    for i in range(7) {
+        let x = -60 + i * 52
+        polygon([[x, 256], [x + 22, 256], [x + 140, 0], [x + 118, 0]], "#e0142b40")
+    }
+    polygon([[20, 30], [236, 18], [226, 84], [30, 92]], "#e0142b")
+    text(128 - text_width("PAD", 4) / 2, 34, "PAD", "#0d0d0f", 4)
+    # controlleren
+    circle(70, 190, 40, "#f4f4f4")
+    circle(186, 190, 40, "#f4f4f4")
+    round_rect(34, 112, 188, 88, 34, "#f4f4f4")
+    round_rect(50, 126, 156, 66, 26, "#16100f")
+    round_rect(96, 112, 64, 28, 8, "#d8d2d4")
+    rect(70, 146, 10, 30, "#e0142b")
+    rect(60, 156, 30, 10, "#e0142b")
+    circle(186, 148, 7, "#e0142b")
+    circle(200, 162, 7, "#e0142b")
+    circle(172, 162, 7, "#e0142b")
+    circle(186, 176, 7, "#e0142b")
+    circle(104, 180, 14, "#3a3034")
+    circle(152, 180, 14, "#3a3034")
+}
+
+let ikoner = ["boxman", "cube-runner", "jj-demo", "nonbiri", "serietracker", "bob", "wt-mini", "fishout", "mini-player", "mini-cloud", "up-mini-video", "mini-image", "mini-muse", "up-cast", "mayonaka", "phantom-pad"]
 # kun nogle af dem:  IKONER=wt-mini,fishout dsh eksempler/ikoner/tegn-ikoner.Dash
 if env("IKONER", "") != "" { ikoner = env("IKONER", "").split(",") }
 let i = 0
@@ -283,6 +404,11 @@ while frame() {
     else if n == "mini-player" { mini_player() }
     else if n == "mini-cloud" { mini_cloud() }
     else if n == "up-mini-video" { up_mini_video() }
+    else if n == "mini-image" { mini_image() }
+    else if n == "mini-muse" { mini_muse() }
+    else if n == "up-cast" { up_cast() }
+    else if n == "mayonaka" { mayonaka() }
+    else if n == "phantom-pad" { phantom_pad() }
     screenshot("{ud}/{n}.png")
     # afrundede, gennemsigtige hjørner (kræver python3 + pillow; ellers firkantet)
     try python3 "{ud}/rund.py" "{ud}/{n}.png" 2> /dev/null

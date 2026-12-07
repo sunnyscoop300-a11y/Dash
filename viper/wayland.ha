@@ -13,7 +13,7 @@ use io;
 use net;
 use net::unix;
 use os;
-use rt;
+use sys;
 use strings;
 use time;
 use unix::poll;
@@ -250,7 +250,7 @@ fn app_id() str = {
 fn wl_close(be: *wl_backend) void = {
 	match (be.map) {
 	case let p: *[*]u32 =>
-		match (rt::munmap(p: *opaque, be.mapsize)) { case => void; };
+		match (sys::munmap(p: *opaque, be.mapsize)) { case => void; };
 	case null => void;
 	};
 	match (net::close(be.sock)) { case => void; };
@@ -284,19 +284,19 @@ fn create_buffers(be: *wl_backend) (void | error) = {
 	const bufsize = stride * (be.height + be.tb): size;
 	be.mapsize = bufsize * NBUF;
 
-	const fd = match (rt::memfd_create("viper-framebuffer", rt::MFD_CLOEXEC)) {
+	const fd = match (sys::memfd_create("viper-framebuffer", sys::MFD_CLOEXEC)) {
 	case let fd: int => yield fd;
-	case rt::errno => return "memfd_create failed": error;
+	case sys::errno => return "memfd_create failed": error;
 	};
 	defer match (io::close(fd: io::file)) { case => void; };
-	match (rt::ftruncate(fd, be.mapsize: rt::off_t)) {
+	match (sys::ftruncate(fd, be.mapsize: sys::off_t)) {
 	case void => void;
-	case rt::errno => return "ftruncate failed": error;
+	case sys::errno => return "ftruncate failed": error;
 	};
-	be.map = match (rt::mmap(null, be.mapsize, rt::PROT_READ | rt::PROT_WRITE,
-			rt::MAP_SHARED, fd, 0)) {
+	be.map = match (sys::mmap(null, be.mapsize, sys::PROT_READ | sys::PROT_WRITE,
+			sys::MAP_SHARED, fd, 0)) {
 	case let p: *opaque => yield p: *[*]u32;
-	case rt::errno =>
+	case sys::errno =>
 		be.mapsize = 0;
 		return "mmap failed": error;
 	};

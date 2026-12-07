@@ -1,0 +1,77 @@
+# katcha/kodebog.Dash — Katchas GameShark-kodebog
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── Katchas GameShark-kodebog ─────────────────────────
+#   # Navn          ← en overskrift
+#   800A1234 0063   ← skriv 16 bit hver frame (30 = 8 bit; D0/D1/E0 = betingelse)
+
+let CHEAT = bytes(8 * 1024)
+let cheat_n = 0
+let cheat_names = []
+let cheats_on = true
+
+fn hexval(s) {
+    let d = "0123456789abcdef"
+    let v = 0
+    for c in s.lower().chars {
+        let k = -1
+        for i in range(16) {
+            if d[i] == c { k = i }
+        }
+        if k < 0 { return -1 }
+        v = v * 16 + k
+    }
+    return v
+}
+
+# En "# Navn"-linje lige over en kode er kodens navn; andre #-linjer er kommentarer.
+fn load_cheats(path) {
+    if not exists(path) { return }
+    let navn = ""
+    for line in read(path).lines() {
+        let l = line.trim()
+        if l.starts_with("#") {
+            navn = l.replace("#", "").trim()
+        } else if l.len == 0 {
+            navn = ""
+        } else if cheat_n < 1024 {
+            let p = l.split(" ")
+            if p.len >= 2 {
+                let a = hexval(p[0])
+                let v = hexval(p[p.len - 1])
+                if a >= 0 and v >= 0 {
+                    wr32(CHEAT, cheat_n * 8, a)
+                    wr32(CHEAT, cheat_n * 8 + 4, v)
+                    cheat_n += 1
+                    if navn.len > 0 { cheat_names.push(navn) }
+                }
+            }
+            navn = ""
+        }
+    }
+}
+
+fn apply_cheats() {
+    let i = 0
+    let skip = false
+    while i < cheat_n {
+        let a = rd32(CHEAT, i * 8)
+        let v = rd32(CHEAT, i * 8 + 4)
+        let t = a >> 24
+        let ad = a & 0x1fffff
+        if skip {
+            skip = false
+        } else if t == 0x80 {
+            wr16(RAM, ad & ~1, v & 0xffff)
+        } else if t == 0x30 {
+            wr8(RAM, ad, v & 255)
+        } else if t == 0xd0 {
+            if rd16(RAM, ad & ~1) != (v & 0xffff) { skip = true }
+        } else if t == 0xd1 {
+            if rd16(RAM, ad & ~1) == (v & 0xffff) { skip = true }
+        } else if t == 0xe0 {
+            if rd8(RAM, ad) != (v & 255) { skip = true }
+        }
+        i += 1
+    }
+}

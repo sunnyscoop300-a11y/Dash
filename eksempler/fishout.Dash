@@ -18,6 +18,17 @@ sprint "fishout/fisk"
 sprint "fishout/krog"
 
 window("FISH OUT", W, H)
+find_fiskere()
+let FISKER_FIL = env("HOME", "") + "/.fishout-fisker"
+if exists(FISKER_FIL) {
+    let gf = read(FISKER_FIL).trim()
+    if gf == "pige" { gf = "luna" }
+    if gf == "gubben" or FISKERE.has(gf) { fisker = gf }
+}
+if fisker != "gubben" and not fisker_bil.has(fisker) { fisker = næste_fisker() }
+let kast_t = 9.0        # tid siden krogen blev kastet (fiskerens kast-animation)
+let bid_t = 0.0         # fisken har lige taget krogen
+let jubel_t = 0.0       # hun jubler, når en fisk er landet
 
 let GEM = env("HOME", "") + "/.fishout"
 let SPILLETID = 60.0
@@ -28,6 +39,8 @@ let plask = sound("noise", 400, 200, 0.12, 0.25)
 let buh = sound("square", 220, 110, 0.3, 0.35)
 let slutlyd = sound("triangle", 880, 220, 0.6, 0.5)
 let mørkelyd = sound("square", 330, 70, 0.7, 0.4)
+let månelyd = sound("sine", 520, 1040, 0.6, 0.4)
+let bonuslyd = sound("triangle", 440, 1760, 0.9, 0.5)
 let lyd = true
 
 fn spil(nr) {
@@ -57,6 +70,9 @@ let t = 0.0
 let pause = false
 let fangster = {}       # hvor mange af hver fisk (til Parr-statistikken)
 let mørk_t = 0.0        # DARK TIME: sekunder tilbage med dobbelt point
+let måne_t = 0.0        # MOON TIME: nat med fuldmåne - og BIG FISH kommer frem
+let big_kommet = false  # BIG FISH kommer én gang pr. måne
+let bonus_t = 0.0       # BONUS LEVEL: uret står stille, kun fine fisk, x3
 
 fn nyt_spil() {
     score = 0
@@ -68,6 +84,10 @@ fn nyt_spil() {
     pops = []
     fangster = {}
     mørk_t = 0.0
+    måne_t = 0.0
+    big_kommet = false
+    bonus_t = 0.0
+    bonus_aktiv = false
     let k = 0
     while k < 9 {
         let f = ny_fisk()
@@ -87,7 +107,7 @@ fn pop(x, y, tekst, farve) {
 # fangst-statistik i terminalen med Parr 🦸
 fn statistik() {
     let rækker = [["Fisk", "Antal", "Point"]]
-    for ty in ["rød", "blå", "grøn", "lilla", "ål", "sværd", "dark", "guld", "støvle"] {
+    for ty in ["rød", "blå", "grøn", "lilla", "ål", "sværd", "dark", "måne", "big", "guld", "rubin", "ridder", "vampyr", "enhjørning", "hibiskus", "cowgirl", "støvle"] {
         let n = fangster.get(ty, 0)
         if n > 0 { rækker.push([ty, n, n * point(ty)]) }
     }
@@ -110,8 +130,25 @@ fn tryk_zone() {
 }
 
 fn opdater(dt) {
-    tid -= dt
+    # i BONUS LEVEL står uret stille
+    if bonus_t > 0 {
+        bonus_t = max(0.0, bonus_t - dt)
+        if bonus_t == 0 {
+            bonus_aktiv = false
+            pop(W / 2 - 120, HUD + 60, "BONUS SLUT!", "#ffe680")
+        }
+    } else {
+        tid -= dt
+    }
     mørk_t = max(0.0, mørk_t - dt)
+    måne_t = max(0.0, måne_t - dt)
+    # i månelyset dukker BIG FISH op
+    if måne_t > 0 and not big_kommet and måne_t < 8.5 {
+        big_kommet = true
+        fisk.push(ny_big())
+        pop(W / 2 - 110, HUD + 60, "BIG FISH!", "#dfe8ff")
+    }
+    if måne_t == 0 { big_kommet = false }
     if tid <= 0 {
         tid = 0
         tilstand = "slut"
@@ -133,6 +170,7 @@ fn opdater(dt) {
     if pressed("space") or (clicked() and tryk_zone() == "midt") {
         if krog == "oppe" {
             krog = "synker"
+            kast_t = 0.0
             spil(plask)
         } else if krog == "synker" {
             krog = "hiver"
@@ -144,6 +182,7 @@ fn opdater(dt) {
         for f in fisk {
             if fangst == nil and rammer(f, kx, krog_y + 12) {
                 fangst = f
+                bid_t = 0.4
                 krog = "hiver"
             }
         }
@@ -157,6 +196,9 @@ fn opdater(dt) {
         let fart = 360
         if fangst != nil and fangst["type"] == "støvle" { fart = 200 }
         if fangst != nil and fangst["type"] == "sværd" { fart = 260 }
+        if fangst != nil and fangst["type"] == "ridder" { fart = 240 }   # tung rustning
+        if fangst != nil and fangst["type"] == "cowgirl" { fart = 250 }  # hun gør modstand
+        if fangst != nil and fangst["type"] == "big" { fart = 170 }      # kæmpetung
         # ålen er glat: den kan smutte af krogen på vej op
         if fangst != nil and fangst["type"] == "ål" and random(1000) < int(dt * 450) {
             pop(kx - 30, krog_y - 20, "GLAT!", "#c8c46a")
@@ -171,12 +213,22 @@ fn opdater(dt) {
                 let p = point(fangst["type"])
                 # DARK TIME: alle fisk giver dobbelt (men støvlen trækker stadig kun fra)
                 if mørk_t > 0 and p > 0 { p = p * 2 }
+                # BONUS LEVEL: x3
+                if bonus_t > 0 and p > 0 { p = p * 3 }
                 score = max(0, score + p)
                 let ty = fangst["type"]
                 fangster[ty] = fangster.get(ty, 0) + 1
+                if ty != "støvle" {
+                    jubel_t = 0.7
+                    jubel_fisk = ty
+                }
                 match fangst["type"] {
                     "guld" => {
                         pop(kx - 40, VAND - 70, "+{p} GULD!", "#ffd84a")
+                        spil(guldlyd)
+                    }
+                    "rubin" => {
+                        pop(kx - 60, VAND - 70, "+{p} RUBIN!!", "#ff4f86")
                         spil(guldlyd)
                     }
                     "dark" => {
@@ -184,8 +236,48 @@ fn opdater(dt) {
                         spil(mørkelyd)
                         mørk_t = 8.0
                     }
+                    "måne" => {
+                        pop(kx - 80, VAND - 70, "+{p} MOON TIME!", "#ffe680")
+                        spil(månelyd)
+                        måne_t = 12.0
+                        big_kommet = false
+                    }
+                    "big" => {
+                        pop(kx - 110, VAND - 70, "+{p} BIG FISH! BONUS!", "#ffe680")
+                        spil(bonuslyd)
+                        bonus_t = 12.0
+                        bonus_aktiv = true
+                        måne_t = max(måne_t, 12.0)
+                        big_kommet = true
+                        # en hel stime af fine fisk svømmer ind
+                        let k = 0
+                        while k < 6 {
+                            fisk.push(ny_fisk())
+                            k += 1
+                        }
+                    }
                     "sværd" => {
                         pop(kx - 70, VAND - 70, "+{p} SVÆRDFISK!", "#bfe6ff")
+                        spil(guldlyd)
+                    }
+                    "ridder" => {
+                        pop(kx - 90, VAND - 70, "+{p} AlkaFish!", "#e7e1ed")
+                        spil(guldlyd)
+                    }
+                    "vampyr" => {
+                        pop(kx - 80, VAND - 70, "+{p} FLORA!", "#ff6a8a")
+                        spil(mørkelyd)
+                    }
+                    "hibiskus" => {
+                        pop(kx - 70, VAND - 70, "+{p} HIBISKUS!", "#ff7a9a")
+                        spil(guldlyd)
+                    }
+                    "cowgirl" => {
+                        pop(kx - 100, VAND - 70, "+{p} YEEHAW, SARAH!", "#ffd84a")
+                        spil(guldlyd)
+                    }
+                    "enhjørning" => {
+                        pop(kx - 90, VAND - 70, "+{p} ENHJØRNING!", "#ff9bd8")
                         spil(guldlyd)
                     }
                     "ål" => {
@@ -208,7 +300,7 @@ fn opdater(dt) {
                         if f != fangst { rest.push(f) }
                     }
                     fisk = rest
-                    fisk.push(ny_fisk())
+                    if ty != "big" { fisk.push(ny_fisk()) }
                 }
                 fangst = nil
             }
@@ -230,7 +322,17 @@ fn opdater(dt) {
             if g != f { rest.push(g) }
         }
         fisk = rest
-        fisk.push(ny_fisk())
+        if f["type"] != "big" { fisk.push(ny_fisk()) }
+    }
+    # efter BONUS: stimen tyndes ud igen til 9 fisk
+    if bonus_t == 0 and fisk.len > 10 {
+        for f in fisk {
+            if fisk.len > 10 and f != fangst and (f["x"] > W + 20 or f["x"] < -f["b"] - 20) {
+                let rest = []
+                for g in fisk { if g != f { rest.push(g) } }
+                fisk = rest
+            }
+        }
     }
     if fangst != nil {
         fangst["x"] = kx - fangst["b"] / 2
@@ -238,9 +340,25 @@ fn opdater(dt) {
     }
 }
 
+# hvad fiskeren gør lige nu (tegn_båd vælger billedet)
+fn vælg_pige(dt) {
+    kast_t += dt
+    jubel_t = max(0.0, jubel_t - dt)
+    bid_t = max(0.0, bid_t - dt)
+    kast_brøk = kast_t / 0.44
+    if jubel_t > 0 { fisker_tilstand = "jubel" }
+    else if kast_t < 0.44 { fisker_tilstand = "kast" }
+    else if krog == "hiver" and bid_t > 0 { fisker_tilstand = "bid" }
+    else if krog == "hiver" { fisker_tilstand = "hiver" }
+    else { fisker_tilstand = "klar" }
+}
+
 fn tegn_alt() {
     clear("#0d2a5c")
-    baggrund(t, mørk_t > 0)
+    let tema = "dag"
+    if måne_t > 0 or bonus_t > 0 { tema = "måne" }
+    if mørk_t > 0 { tema = "mørk" }
+    baggrund(t, tema)
     # bobler
     for b in bobler {
         circle(b[0], b[1], b[2], "#bfe6ff90")
@@ -255,7 +373,12 @@ fn tegn_alt() {
         text(p["x"], p["y"], p["tekst"], p["farve"], 2)
     }
     hud(score, int(tid + 0.99), rekord)
-    if mørk_t > 0 and tilstand == "spil" { midt(HUD + 10, "DARK TIME x2 · {int(mørk_t + 0.99)}", "#c48cff", 2) }
+    if bonus_t > 0 and tilstand == "spil" {
+        let blink = "#ffe680"
+        if int(t * 4) % 2 == 0 { blink = "#ffffff" }
+        midt(HUD + 10, "BONUS LEVEL! x3 · uret står stille · {int(bonus_t + 0.99)}", blink, 2)
+    } else if mørk_t > 0 and tilstand == "spil" { midt(HUD + 10, "DARK TIME x2 · {int(mørk_t + 0.99)}", "#c48cff", 2) }
+    else if måne_t > 0 and tilstand == "spil" { midt(HUD + 10, "MOON TIME · fang BIG FISH! · {int(måne_t + 0.99)}", "#ffe680", 2) }
     fod()
 }
 
@@ -278,11 +401,16 @@ while frame() {
     if key("esc") { break }
     if pressed("m") { lyd = not lyd }
     if tilstand == "spil" and pressed("p") { pause = not pause }
-    if tilstand != "spil" and (pressed("enter") or pressed("space") or clicked()) {
+    # F skifter fisker på start- og slutskærmen
+    if tilstand != "spil" and pressed("f") {
+        fisker = næste_fisker()
+        write(FISKER_FIL, fisker + "\n")
+    } else if tilstand != "spil" and (pressed("enter") or pressed("space") or clicked()) {
         nyt_spil()
     } else if tilstand == "spil" and not pause {
         t += dt
         opdater(dt)
+        vælg_pige(dt)
     } else {
         t += dt
     }
@@ -304,13 +432,18 @@ while frame() {
 
     tegn_alt()
     if tilstand == "start" {
-        boks(210, 250)
+        boks(200, 350)
         midt(240, "FISH OUT", "#ffc93c", 5)
         midt(320, "Fang så mange fisk du kan på 60 sekunder!", "#ffffff", 1)
         midt(346, "Piletaster sejler · mellemrum sænker og hiver krogen", "#bfe6ff", 1)
-        midt(372, "Guld +100 · sværdfisk +75 · ål +40 (glat!) · støvle -50", "#ffd84a", 1)
+        midt(372, "Rubin +200 · guld +100 · sværdfisk +75 · ål +40 (glat!) · støvle -50", "#ffd84a", 1)
         midt(398, "DarkFish +66 = DARK TIME: dobbelt point i 8 sek!", "#c48cff", 1)
-        midt(428, "Tryk ENTER", "#7dff7a", 2)
+        midt(424, "AlkaFish +120 · Flora +130 · Enhjørning +150", "#ff9bd8", 1)
+        midt(446, "Hibiskus +140 · Sarah +110 · de er sjældne!", "#ffb070", 1)
+        midt(470, "Månefisk +90 = MOON TIME · fang BIG FISH +300 = BONUS LEVEL!", "#ffe680", 1)
+        let fn_navn = fisker_navn(fisker)
+        midt(492, "Tryk ENTER", "#7dff7a", 2)
+        midt(524, "F: skift fisker · nu: {fn_navn}", "#bfe6ff", 1)
     } else if tilstand == "slut" {
         boks(220, 220)
         midt(244, "TIDEN ER GÅET!", "#ffc93c", 3)

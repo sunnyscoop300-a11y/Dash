@@ -1,0 +1,139 @@
+#!/usr/bin/env dsh
+# phantom-pad/bt.Dash — PHANTOM PAD's hjælper: snakker med Bluetooth (bluetoothctl) i baggrunden
+# Del af PHANTOM PAD (eksempler/phantom-pad.Dash).
+#
+#   dsh bt.Dash status UD          adapter + alle kendte enheder med par/forbundet/batteri
+#   dsh bt.Dash scan SEK UD        tænd Bluetooth og led efter enheder i SEK sekunder
+#   dsh bt.Dash par MAC UD         par, stol på og forbind (controlleren skal blinke)
+#   dsh bt.Dash forbind MAC UD
+#   dsh bt.Dash afbryd MAC UD
+#   dsh bt.Dash glem MAC UD        fjern parringen
+#   dsh bt.Dash tænd UD
+#
+# UD skrives som .tmp og flyttes på plads til sidst. Første linje: OK eller ERR <besked>.
+
+let BT = env("PP_BTCTL", "bluetoothctl")
+
+fn færdig(fil, linjer) {
+    write(fil + ".tmp", linjer.join("\n") + "\n")
+    mv -f "{fil}.tmp" $fil
+}
+
+fn bt(argv) {
+    return $(try $BT $argv 2>&1)
+}
+
+fn adapter() {
+    let s = bt(["show"])
+    if s.contains("No default controller") or s.trim() == "" { return "ingen" }
+    if s.contains("Powered: yes") { return "tændt" }
+    return "slukket"
+}
+
+fn felt(info, navn) {
+    for l in info.lines() {
+        let t = l.trim()
+        if t.starts_with(navn + ":") { return t.replace(navn + ":", "").trim() }
+    }
+    return ""
+}
+
+# batteri: "0x46 (70)" -> "70"
+fn batteri(info) {
+    let b = felt(info, "Battery Percentage")
+    if b.contains("(") { return b.split("(")[1].replace(")", "").trim() }
+    return b
+}
+
+fn status(fil) {
+    let a = adapter()
+    if a == "ingen" {
+        færdig(fil, ["ERR ingen Bluetooth fundet - kører bluetooth-tjenesten? (sudo systemctl enable --now bluetooth)"])
+        return nil
+    }
+    let ud = ["OK", "adapter\t" + a]
+    for l in bt(["devices"]).lines() {
+        let d = l.trim().split(" ")
+        if d.len >= 2 and d[0] == "Device" {
+            let mac = d[1]
+            let navn = ""
+            let k = 2
+            while k < d.len {
+                if navn != "" { navn += " " }
+                navn += d[k]
+                k += 1
+            }
+            let info = bt(["info", mac])
+            ud.push(["enhed", mac, navn, felt(info, "Paired"), felt(info, "Connected"), felt(info, "Trusted"), batteri(info), felt(info, "Icon")].join("\t"))
+        }
+    }
+    færdig(fil, ud)
+}
+
+fn tænd(fil) {
+    try rfkill unblock bluetooth 2> /dev/null
+    bt(["power", "on"])
+    status(fil)
+}
+
+fn scan(sek, fil) {
+    try rfkill unblock bluetooth 2> /dev/null
+    bt(["power", "on"])
+    bt(["--timeout", sek, "scan", "on"])
+    status(fil)
+}
+
+fn par(mac, fil) {
+    bt(["power", "on"])
+    # NoInputNoOutput: controllere har ingen PIN, så parringen sker af sig selv
+    let p = bt(["--agent", "NoInputNoOutput", "--timeout", "25", "pair", mac])
+    let ok = p.contains("Pairing successful") or p.contains("AlreadyExists")
+    if not ok {
+        let info = bt(["info", mac])
+        ok = felt(info, "Paired") == "yes"
+    }
+    if not ok {
+        let grund = "parringen lykkedes ikke"
+        for l in p.lines() { if l.contains("Failed") or l.contains("Error") { grund = l.trim() } }
+        færdig(fil, ["ERR {grund} - hold PS + Create inde til lyset blinker hurtigt, og prøv igen"])
+        return nil
+    }
+    bt(["trust", mac])
+    let c = bt(["--timeout", "10", "connect", mac])
+    let info = bt(["info", mac])
+    if felt(info, "Connected") != "yes" {
+        færdig(fil, ["ERR parret, men ikke forbundet - tryk på PS-knappen på controlleren"])
+        return nil
+    }
+    færdig(fil, ["OK forbundet"])
+}
+
+fn kommando(hvad, mac, fil, tekst) {
+    let ud = bt(["--timeout", "10", hvad, mac])
+    if ud.contains("Failed") or ud.contains("not available") {
+        let grund = "{hvad} fejlede"
+        for l in ud.lines() { if l.contains("Failed") or l.contains("not available") { grund = l.trim() } }
+        færdig(fil, ["ERR {grund}"])
+    } else {
+        færdig(fil, ["OK {tekst}"])
+    }
+}
+
+# ── kør ──────────────────────────────────────────────────────────────
+if which(BT) == nil {
+    if args.len > 0 { færdig(args[args.len - 1], ["ERR bluetoothctl mangler - Arch: sudo pacman -S bluez bluez-utils · Debian: sudo apt install bluez"]) }
+    exit 1
+}
+let cmd = ""
+if args.len > 0 { cmd = args[0] }
+if cmd == "status" and args.len > 1 { status(args[1]) }
+else if cmd == "tænd" and args.len > 1 { tænd(args[1]) }
+else if cmd == "scan" and args.len > 2 { scan(args[1], args[2]) }
+else if cmd == "par" and args.len > 2 { par(args[1], args[2]) }
+else if cmd == "forbind" and args.len > 2 { kommando("connect", args[1], args[2], "forbundet") }
+else if cmd == "afbryd" and args.len > 2 { kommando("disconnect", args[1], args[2], "afbrudt") }
+else if cmd == "glem" and args.len > 2 { kommando("remove", args[1], args[2], "glemt") }
+else {
+    print("brug: dsh bt.Dash status|tænd UD · scan SEK UD · par|forbind|afbryd|glem MAC UD")
+    exit 1
+}

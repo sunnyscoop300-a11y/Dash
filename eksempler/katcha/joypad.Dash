@@ -1,0 +1,77 @@
+# katcha/joypad.Dash — Joypad-porten (SIO0)
+# Del af KATCHA (eksempler/katcha.Dash).
+
+# ───────────────────────── joypad (SIO0) ─────────────────────────
+
+let pad = 0xffff           # knapperne, 0 = trykket
+let joy_ctrl = 0
+let joy_rx = 0xff
+let joy_full = false
+let joy_state = 0
+let joy_ack = 0            # cyklusser til ACK-afbrydelsen
+let joy_irqf = false
+
+fn joy_tx(b) {
+    let ack = false
+    joy_rx = 0xff
+    let selected = (joy_ctrl & 2) != 0 and (joy_ctrl & 0x2000) == 0
+    if selected {
+        if joy_state == 0 {
+            if b == 0x01 {
+                ack = true
+                joy_state = 1
+            }
+        } else if joy_state == 1 {
+            if b == 0x42 {
+                joy_rx = 0x41
+                ack = true
+                joy_state = 2
+            } else {
+                joy_state = 0
+            }
+        } else if joy_state == 2 {
+            joy_rx = 0x5a
+            ack = true
+            joy_state = 3
+        } else if joy_state == 3 {
+            joy_rx = pad & 255
+            ack = true
+            joy_state = 4
+        } else {
+            joy_rx = pad >> 8
+            joy_state = 0
+        }
+    }
+    joy_full = true
+    if ack { joy_ack = 400 }
+}
+
+fn joy_rd(o) {
+    if o == 0 {
+        joy_full = false
+        return joy_rx
+    }
+    if o == 4 {
+        let s = 5
+        if joy_full { s = s | 2 }
+        if joy_irqf { s = s | 0x200 }
+        return s
+    }
+    if o == 0xa { return joy_ctrl }
+    return 0
+}
+
+fn joy_wr(o, v) {
+    if o == 0 {
+        joy_tx(v & 255)
+    } else if o == 0xa {
+        joy_ctrl = v & 0xffff
+        if (v & 0x10) != 0 { joy_irqf = false }
+        if (v & 0x40) != 0 {
+            joy_ctrl = 0
+            joy_state = 0
+            joy_full = false
+        }
+        if (v & 2) == 0 { joy_state = 0 }
+    }
+}

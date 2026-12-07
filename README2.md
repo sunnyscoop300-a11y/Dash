@@ -8,6 +8,24 @@ A script language with super speed — inspired by Dash Parr. Files are called
 > The original README is [README.md](README.md) (Danish).
 
 
+## New in 0.17 «Lulu» 🌊
+
+Dash now runs across the water so fast he never sinks:
+
+```dash
+splash file in files {
+    ffmpeg -i $file "{file}.mp3"
+}
+```
+
+`splash x in list { … }` is a parallel loop with one runner per CPU core — the
+same as `for x in list parallel N` without counting the cores yourself.
+`splash x in list parallel 2 { … }` works too. Each runner gets its own copy
+of the variables, so changes don't come back. See `eksempler/splash.Dash`.
+
+Also new in Lulu: `sprint`, Edna, and new programs in Bob: FISH OUT, Moon,
+Mayonaka TV, PHANTOM PAD and FANCY PANIC.
+
 ## New in 0.16 «Zabuton» 🕷️
 
 Zabuton is the giant spider in Farming Life in Another World who weaves all the
@@ -43,7 +61,7 @@ if status != 0 { echo "try caught it" }
 ```
 
 Every version gets a code name from *Farming Life in Another World*. The
-current one is **0.16 «Zabuton»** 🕷️ (`dsh --version`); the next will be «Lulu».
+current one is **0.17 «Lulu»** 🌊 (`dsh --version`).
 
 ## Build
 
