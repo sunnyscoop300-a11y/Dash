@@ -105,6 +105,9 @@ fn call(name: str, args: []value, line: int) (value | failed) = {
 		};
 		fmt::println()!;
 		return nilv;
+	case "vinder" =>
+		// hvem vandt sidste race? (1, 2, 3 …)
+		return race_vinder;
 	case "len" =>
 		need(name, args, 1, line)?;
 		return attr(args[0], "len", line);

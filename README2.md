@@ -61,7 +61,7 @@ if status != 0 { echo "try caught it" }
 ```
 
 Every version gets a code name from *Farming Life in Another World*. The
-current one is **0.17 «Lulu»** 🌊 (`dsh --version`).
+current one is **0.17 «Lulu»** 🌊 (`dsh --version`); the next will be «Tia».
 
 ## Build
 

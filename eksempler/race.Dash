@@ -1,0 +1,36 @@
+#!/usr/bin/env dsh
+# race.Dash — Dash' løbekonkurrence 🏁 (nyt i 0.18 «Tia»)
+#
+#   dsh eksempler/race.Dash
+#
+# race { … } or { … } or { … } lader alle grene løbe på én gang.
+# Den første, der kommer i mål uden fejl, vinder — de andre bliver stoppet
+# midt i løbet. vinder() giver nummeret på vinderen (1, 2, 3 …).
+# En gren, der fejler (fail eller en kommando der går galt), er bare ude.
+
+print("🎅 Nissernes juleløb — hvem når først hen til risengrøden?")
+race {
+    sleep 0.3
+    print("   Tomte snublede i sneen …")
+    fail "faldt"
+} or {
+    sleep 1.2
+    print("   Pjok kom i mål")
+} or {
+    sleep 0.6
+    print("   Nisse-Nis kom i mål")
+} or {
+    sleep 2
+    print("   Snorkenissen vågnede for sent")
+}
+let navne = ["Tomte", "Pjok", "Nisse-Nis", "Snorkenissen"]
+print("🏁 {navne[vinder() - 1]} vandt risengrøden!")
+
+# race som tidsfrist: hvem er hurtigst — kommandoen eller uret?
+race {
+    sleep 0.2
+    print("✔ arbejdet blev færdigt i tide")
+} or {
+    sleep 5
+    fail "for langsomt"
+}

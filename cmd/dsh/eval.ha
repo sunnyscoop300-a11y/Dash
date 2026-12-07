@@ -159,6 +159,7 @@ fn items_of(v: value, line: int) ([]value | failed) = {
 
 fn exec_for(f: *s_for, e: *env) (flow | failed) = {
 	const items = items_of(eval(f.it, e)?, f.line)?;
+	if (f.race) return run_race(f, e, items);
 	match (f.par) {
 	case null =>
 		for (let x .. items) {
@@ -234,6 +235,25 @@ fn run_parallel(f: *s_for, e: *env, items: []value, n: size) (flow | failed) = {
 		fmt::errorfln("{}⚡ {} job · {} løbere · {}.{}{}s{}", orange(), len(items), n,
 			ms / 1000, if (cs < 10) "0" else "", cs, reset())!;
 	};
+	return flow::NORMAL;
+};
+
+// race { … } or { … }: hver gren er sin egen løber; race_end (rt.ha) venter på
+// den første, der kommer i mål, og stopper resten.
+fn run_race(f: *s_for, e: *env, items: []value) (flow | failed) = {
+	let p = par_begin(len(items): i64, f.line)?;
+	p.race = true;
+	for (let x .. items) {
+		if (par_fork(&p, f.line)?) {
+			const inner = newenv(e);
+			define(inner, f.var, x);
+			match (run_block(f.body, inner)) {
+			case flow => par_child(void);
+			case let fa: failed => par_child(fa);
+			};
+		};
+	};
+	race_end(&p, len(items), f.line)?;
 	return flow::NORMAL;
 };
 

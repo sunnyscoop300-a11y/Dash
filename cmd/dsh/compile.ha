@@ -928,11 +928,17 @@ fn gpar(f: *s_for) void = {
 	cdepth += 1;
 	emit(fmt::asprintf("const items{}: []value = items_of({}, {})?;", n, cv(it, f.line), f.line)!);
 	emit(fmt::asprintf("let p{}: par = par_begin({}, {})?;", n, par, f.line)!);
+	if (f.race) emit(fmt::asprintf("p{}.race = true;", n)!);
 	emit(fmt::asprintf("for (let it{} .. items{}) {{", n, n)!);
 	emit(fmt::asprintf("\tif (par_fork(&p{}, {})?) par_child(par{}({}));", n, f.line, n,
 		strings::join(", ", cargs...)!)!);
 	emit("};");
-	emit(fmt::asprintf("par_end(&p{}, len(items{}), {})?;", n, n, f.line)!);
+	// race { … } or { … }: kun den første i mål tæller, resten stoppes
+	if (f.race) {
+		emit(fmt::asprintf("race_end(&p{}, len(items{}), {})?;", n, n, f.line)!);
+	} else {
+		emit(fmt::asprintf("par_end(&p{}, len(items{}), {})?;", n, n, f.line)!);
+	};
 	cdepth -= 1;
 	emit("};");
 };

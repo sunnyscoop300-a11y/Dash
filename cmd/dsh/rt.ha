@@ -9,6 +9,7 @@ use os;
 use os::exec;
 use strings;
 use time;
+use unix::signal;
 
 // --- fra dynamisk værdi til maskintype (Violets typer siger, at det passer)
 
@@ -221,6 +222,8 @@ type par = struct {
 	running: size,
 	bad: size,
 	runners: []exec::process,
+	alle: []exec::process,    // alle løbere i den rækkefølge, de startede (til race)
+	race: bool,
 	t0: time::instant,
 };
 
@@ -239,9 +242,13 @@ fn par_fork(p: *par, line: int) (bool | failed) = {
 		p.running -= 1;
 	};
 	match (exec::fork()) {
-	case void => return true;
+	case void =>
+		// løberens nummer i et race (til "💨 løber N er ude")
+		if (p.race) race_loeber = (len(p.alle) + 1): i64;
+		return true;
 	case let pid: exec::process =>
 		append(p.runners, pid)!;
+		append(p.alle, pid)!;
 		p.running += 1;
 		return false;
 	case let err: exec::error =>
@@ -264,6 +271,7 @@ fn par_end(p: *par, total: size, line: int) (void | failed) = {
 		if (!wait_one(&p.runners)) p.bad += 1;
 	};
 	free(p.runners);
+	free(p.alle);
 	if (p.bad > 0) return dief(line, "{} af {} løbere snublede", p.bad, total);
 	if (is_tty(os::stderr_file) && os::tryenv("DSH_QUIET", "") != "1") {
 		const ms = time::diff(p.t0, time::now(time::clock::MONOTONIC)) / time::MILLISECOND;
@@ -274,3 +282,60 @@ fn par_end(p: *par, total: size, line: int) (void | failed) = {
 };
 
 fn drop(v: value) void = void;
+
+// --- race { … } or { … }: Dash' løbekonkurrence 🏁
+
+// nummeret på den løber, der vandt sidste race (1, 2, 3 …) — vinder() i Dash
+let race_vinder: i64 = 0;
+// > 0 i en løber, der kører i et race: så er en fejl bare "ude af løbet"
+let race_loeber: i64 = 0;
+
+// Venter på den første løber, der kommer i mål uden fejl. De andre stoppes
+// med det samme. Snubler alle, fejler race.
+fn race_end(p: *par, total: size, line: int) (void | failed) = {
+	let vinder = 0z;
+	for (p.running > 0 && vinder == 0) {
+		match (exec::waitany()) {
+		case let r: (exec::process, exec::status) =>
+			let min = false;
+			for (let i = 0z; i < len(p.runners); i += 1) {
+				if (p.runners[i] == r.0) {
+					delete(p.runners[i]);
+					min = true;
+					break;
+				};
+			};
+			// et baggrundsjob (&), der blev færdigt imens
+			if (!min) continue;
+			p.running -= 1;
+			let st = r.1;
+			if (exec::check(&st) is void) {
+				for (let i = 0z; i < len(p.alle); i += 1) {
+					if (p.alle[i] == r.0) vinder = i + 1;
+				};
+			} else {
+				p.bad += 1;
+			};
+		case => break;
+		};
+	};
+	// de andre løbere bliver stoppet midt i løbet
+	for (let pid .. p.runners) {
+		match (exec::sig(pid, signal::sig::KILL)) {
+		case => void;
+		};
+	};
+	for (p.running > 0; p.running -= 1) {
+		let _ok = wait_one(&p.runners);
+	};
+	free(p.runners);
+	free(p.alle);
+	race_vinder = vinder: i64;
+	if (vinder == 0) return dief(line, "race: alle {} løbere snublede", total);
+	if (is_tty(os::stderr_file) && os::tryenv("DSH_QUIET", "") != "1") {
+		const ms = time::diff(p.t0, time::now(time::clock::MONOTONIC)) / time::MILLISECOND;
+		const cs = (ms % 1000) / 10;
+		fmt::errorfln("{}🏁 løber {} vandt · {} løbere · {}.{}{}s{}", orange(), vinder, total,
+			ms / 1000, if (cs < 10) "0" else "", cs, reset())!;
+	};
+};

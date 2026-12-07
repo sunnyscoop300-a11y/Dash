@@ -174,7 +174,7 @@ fn statement(p: *parser) (stmt | failed) = {
 				next(p);
 				par = pexpr(p)?;
 			};
-			return s_for { var = v, it = it, par = par, body = block(p)?, line = line };
+			return s_for { var = v, it = it, par = par, body = block(p)?, line = line, race = false };
 		case "fn" =>
 			next(p);
 			const name = expect_ident(p)?;
@@ -233,8 +233,13 @@ fn statement(p: *parser) (stmt | failed) = {
 					next(p);
 					par = pexpr(p)?;
 				};
-				return s_for { var = v, it = it, par = par, body = block(p)?, line = line };
+				return s_for { var = v, it = it, par = par, body = block(p)?, line = line, race = false };
 			};
+		};
+		// race { … } or { … }: Dash' løbekonkurrence 🏁 — alle løber på én gang,
+		// den første i mål vinder, og de andre bliver stoppet
+		if (t.val == "race" && nx.kind == tkind::OP && nx.val == "{") {
+			return race_rest(p, line)?;
 		};
 		if (is_assign(nx)) {
 			next(p);
@@ -260,6 +265,37 @@ fn statement(p: *parser) (stmt | failed) = {
 		return s_expr { e = pexpr(p)?, line = line };
 	};
 	return command(p, t, false)?;
+};
+
+// race { A } or { B } or { C } bliver til en parallel løkke over 1, 2, 3, hvor
+// hver løber kører sin egen gren (et match på løbernummeret). race_end i rt.ha
+// stopper de andre, så snart én kommer i mål.
+fn race_rest(p: *parser, line: int) (s_for | failed) = {
+	next(p);
+	let grene: [][]stmt = [];
+	for (true) {
+		append(grene, block(p)?)!;
+		if (!at(p, "or")) break;
+		next(p);
+	};
+	let nr: []*expr = [];
+	let arms: []arm = [];
+	for (let i = 0z; i < len(grene); i += 1) {
+		const n: i64 = (i + 1): i64;
+		append(nr, mk(n: e_num))!;
+		let pats: []*expr = [];
+		append(pats, mk(n: e_num))!;
+		let his: []nullable *expr = [];
+		append(his, null)!;
+		append(arms, arm { pats = pats, his = his, guard = null, any = false,
+			body = grene[i], line = line })!;
+	};
+	let krop: []stmt = [];
+	append(krop, s_match { subj = mk(e_var { name = "__race", line = line }),
+		arms = arms, line = line })!;
+	const antal: i64 = len(grene): i64;
+	return s_for { var = "__race", it = mk(e_list { items = nr }), par = mk(antal: e_num),
+		body = krop, line = line, race = true };
 };
 
 fn match_rest(p: *parser, line: int) (s_match | failed) = {

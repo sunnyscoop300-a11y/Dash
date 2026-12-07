@@ -34,6 +34,11 @@ fn source_line(line: int) str = {
 };
 
 fn report_error() void = {
+	// en løber i et race, der falder ud, er ikke en rigtig fejl
+	if (race_loeber > 0) {
+		fmt::errorfln("{}   💨 løber {} er ude: {}{}", dim(), race_loeber, err_msg, reset())!;
+		return;
+	};
 	if (err_line > 0) {
 		const (fil, n) = kilde_sted(err_line);
 		fmt::errorfln("{}⚡✘ dsh{}{} {}:{}: {}{}", red(), reset(), orange(),
@@ -49,7 +54,11 @@ fn report_error() void = {
 fn fail_and_exit(msg: str) never = {
 	flush_out();
 	prof_rapport();
-	fmt::errorfln("{}⚡✘ {}{}", red(), reset(), msg)!;
+	if (race_loeber > 0) {
+		fmt::errorfln("{}   💨 løber {} er ude: {}{}", dim(), race_loeber, msg, reset())!;
+	} else {
+		fmt::errorfln("{}⚡✘ {}{}", red(), reset(), msg)!;
+	};
 	os::exit(1);
 };
 
