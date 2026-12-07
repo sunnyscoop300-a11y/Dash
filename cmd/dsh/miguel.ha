@@ -628,6 +628,7 @@ const HJAELP: [_](str, str) = [
 	("parallel", "for … in … parallel N — N løbere ad gangen"),
 	("splash", "splash x in liste { … } — parallel løkke, én løber pr. CPU-kerne 🌊"),
 	("race", "race { … } or { … } — kapløb: den første i mål vinder, resten stoppes 🏁"),
+	("watch", "dsh watch fil.Dash — kører scriptet igen, hver gang du gemmer det 👀"),
 	("vinder", "vinder() — nummeret på løberen, der vandt sidste race (1, 2, …)"),
 	("match", "match x { 1, 2 => … \n \"a\" => { … } \n _ => … } — vælg en gren efter værdien"),
 	("import", "import \"fil.Dash\" — tag fn'er og variabler med fra en anden .Dash-fil"),

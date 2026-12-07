@@ -12,7 +12,7 @@ use sort::cmp;
 use strings;
 
 // filer i cmd/dsh, der ikke hører til runtime
-const UDEN: [_]str = ["main.ha", "build.ha", "rtsrc.ha", "compile.ha", "types.ha", "miguel.ha"];
+const UDEN: [_]str = ["main.ha", "build.ha", "rtsrc.ha", "compile.ha", "types.ha", "miguel.ha", "watch.ha"];
 
 fn filer(dir: str, endelser: []str, spring: *fn(navn: str) bool) []str = {
 	let ud: []str = [];

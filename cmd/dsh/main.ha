@@ -51,6 +51,11 @@ export fn main() void = {
 		append(a, args[2..]...)!;
 		args = a;
 	};
+	// dsh watch fil.Dash: kør igen, hver gang filen bliver gemt 👀
+	if (len(args) > 1 && args[1] == "watch") {
+		if (len(args) < 3) fail_and_exit("brug: dsh watch fil.Dash [args...]");
+		watch_main(args[2], args[3..]);
+	};
 	if (len(args) > 2 && args[1] == "hare") hare_main(args[2]);
 	if (len(args) > 2 && args[1] == "build") {
 		let out = "";
@@ -89,7 +94,7 @@ export fn main() void = {
 	};
 	if (len(args) < 2) {
 		fmt::errorln("⚡ dsh — hurtigere end sh\n")!;
-		fmt::errorln("brug: dsh script.Dash [args...]\n      dsh check script.Dash\n      dsh types script.Dash   (Violet: typer)\n      dsh build script.Dash   (Violet: native binær)\n      dsh run script.Dash     (Violet: byg ved ændring og kør)\n      dsh -e 'kode'\n      dsh miguel              (Miguel: hjælp i editoren)\n      dsh --version")!;
+		fmt::errorln("brug: dsh script.Dash [args...]\n      dsh check script.Dash\n      dsh types script.Dash   (Violet: typer)\n      dsh build script.Dash   (Violet: native binær)\n      dsh run script.Dash     (Violet: byg ved ændring og kør)\n      dsh watch script.Dash   (kør igen, hver gang du gemmer)\n      dsh -e 'kode'\n      dsh miguel              (Miguel: hjælp i editoren)\n      dsh --version")!;
 		os::exit(2);
 	};
 

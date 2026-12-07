@@ -17,7 +17,7 @@ race {
     sleep 1.2
     print("   Pjok kom i mål")
 } or {
-    sleep 0.6
+    sleep 0.3
     print("   Nisse-Nis kom i mål")
 } or {
     sleep 2
