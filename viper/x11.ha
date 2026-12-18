@@ -178,7 +178,7 @@ fn x11_open(title: str, width: int, height: int) (*x11_backend | error | nomem) 
 	// På telefonen fylder Termux:X11 hele skærmen: zoom op, så vinduet fylder den.
 	let sc = match (os::getenv("VIPER_SCALE")) {
 	case let v: str =>
-		yield match (x_strconv_int(v)) { case let n: int => yield n: f64; case void => yield 1.0; };
+		yield x_strconv_zoom(v);
 	case void =>
 		yield if (os::getenv("TERMUX_VERSION") is str) {
 			const a = rw: f64 / width: f64, b = rh: f64 / height: f64;
@@ -273,7 +273,28 @@ fn x11_wait(be: *x11_backend, ms: i64, what: str) (void | error) = {
 	case => void;
 	};
 };
-
+// "2" eller "1.5" → zoom; noget andet → 1
+fn x_strconv_zoom(s: str) f64 = {
+	let hel = 0.0, del = 0.0, deler = 1.0, efter = false, nogen = false;
+	for (let c .. strings::toutf8(strings::trim(s))) {
+		if (c == '.' || c == ',') {
+			if (efter) return 1.0;
+			efter = true;
+			continue;
+		};
+		if (c < '0' || c > '9') return 1.0;
+		nogen = true;
+		if (efter) {
+			deler *= 10.0;
+			del += (c - '0'): f64 / deler;
+		} else {
+			hel = hel * 10.0 + (c - '0'): f64;
+		};
+	};
+	if (!nogen) return 1.0;
+	if (hel + del <= 0.0) return 1.0;
+	return hel + del;
+};
 fn x_strconv_int(s: str) (int | void) = {
 	let n = 0;
 	const b = strings::toutf8(strings::trim(s));

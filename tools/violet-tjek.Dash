@@ -1,0 +1,338 @@
+#!/usr/bin/env dsh
+# violet-tjek.Dash — retter kendte Violet-fejl og leder efter nye.
+#
+#   dsh tools/violet-tjek.Dash            ret, byg dsh igen, test og kig alle apps igennem
+#   dsh tools/violet-tjek.Dash tjek       kun test og kig apps igennem (ret og byg ikke)
+#
+# 1. RET:   lægger kendte rettelser ind i cmd/dsh (kun hvis de mangler)
+# 2. BYG:   make install-dsh
+# 3. TEST:  kører små testprogrammer med dsh OG som Violet-binær og sammenligner
+# 4. APPS:  kigger eksempler/*.Dash igennem for fn'er, Violet tror ikke
+#           returnerer noget, selvom de har "return <noget>"
+
+let HJEM = env("HOME", ".")
+let DASH = env("DASH_DIR", "{HJEM}/Dash")
+let SRC = "{DASH}/cmd/dsh"
+let TMP = "/tmp/violet-tjek"
+mkdir -p $TMP
+let kun_tjek = args.len > 0 and args[0] == "tjek"
+if not exists("{SRC}/types.ha") { fail "Fandt ikke Dash i {DASH} - sæt DASH_DIR=/sti/til/Dash" }
+
+let fejl_i_alt = 0
+
+fn overskrift(s) {
+    print("")
+    print("💜 ── {s} ──")
+}
+
+# ═══════════════════════ 1. RET ══════════════════════════════════════
+# Hver rettelse arbejder linje for linje, så den er ligeglad med, om der
+# er brugt tabs eller mellemrum.
+
+# types.ha: en liste inde i et map fik typen 0 → fn'en blev "void"
+fn ret_types() {
+    let f = "{SRC}/types.ha"
+    let ud = []
+    let ændret = false
+    for l in read(f).lines() {
+        let t = l.trim()
+        if t == "if (o.b & T_LIST != 0) r |= o.le;" {
+            ud.push("\t\t// ukendt indhold (fx en liste inde i et map) er \"hvad som helst\" —")
+            ud.push("\t\t// ellers bliver typen 0, og så tror Violet, at en fn der returnerer")
+            ud.push("\t\t// det, ikke returnerer noget")
+            ud.push("\t\tif (o.b & T_LIST != 0) r |= if (o.le == 0) T_ANY else o.le;")
+            ændret = true
+        } else if t == "if (o.b & T_MAP != 0) r |= o.me | T_NIL;" {
+            ud.push("\t\tif (o.b & T_MAP != 0) r |= (if (o.me == 0) T_ANY else o.me) | T_NIL;")
+            ændret = true
+        } else {
+            ud.push(l)
+        }
+    }
+    if ændret {
+        write(f, ud.join("\n") + "\n")
+        print("  ✔ types.ha: lister inde i maps får nu typen \"hvad som helst\"")
+    } else {
+        print("  · types.ha er allerede rettet")
+    }
+    return ændret
+}
+
+# rt.ha: fjern vret() (et forkert gæt, der ikke hjalp)
+fn ret_rt() {
+    let f = "{SRC}/rt.ha"
+    let ud = []
+    let ændret = false
+    let springer = false
+    for l in read(f).lines() {
+        let t = l.trim()
+        if t.starts_with("// En Violet-fn, der returnerer en value.") { springer = true }
+        if t.starts_with("fn vret(") { springer = true }
+        if springer {
+            ændret = true
+            if l == "};" { springer = false }
+        } else {
+            ud.push(l)
+        }
+    }
+    if ændret {
+        write(f, ud.join("\n") + "\n")
+        print("  ✔ rt.ha: vret() fjernet igen")
+    } else {
+        print("  · rt.ha har ingen vret()")
+    }
+    return ændret
+}
+
+# compile.ha: sæt den almindelige "return {};" tilbage i stedet for vret-blokken
+fn ret_compile() {
+    let f = "{SRC}/compile.ha"
+    let ls = read(f).lines()
+    let ud = []
+    let ændret = false
+    let i = 0
+    while i < ls.len {
+        let t = ls[i].trim()
+        if t.starts_with("// en value sendes gennem vret()") or t.starts_with("// hare 0.26.3 tekst og tal") {
+            ændret = true
+            i += 1
+            continue
+        }
+        if t == 'if (rk == kind::V) {' and i + 1 < ls.len and ls[i + 1].contains("vret(") {
+            # spring hele if/else-blokken over, til og med dens "};"
+            while i < ls.len and ls[i].trim() != "};" { i += 1 }
+            i += 1
+            ud.push("\t\t\t" + 'emit(fmt::asprintf("return {};", conv(gex(e), rk, r.line))!);')
+            ændret = true
+            continue
+        }
+        ud.push(ls[i])
+        i += 1
+    }
+    if ændret {
+        write(f, ud.join("\n") + "\n")
+        print("  ✔ compile.ha: almindelig return er sat tilbage")
+    } else {
+        print("  · compile.ha bruger ikke vret()")
+    }
+    return ændret
+}
+
+if not kun_tjek {
+    overskrift("1. Retter kendte fejl i {SRC}")
+    let a = ret_types()
+    let b = ret_rt()
+    let c = ret_compile()
+    overskrift("2. Bygger dsh igen")
+    if which("hare") == nil {
+        print("  ✘ hare findes ikke - kan ikke bygge")
+    } else {
+        try make -C $DASH install-dsh > "{TMP}/make.log" 2>&1
+        if status != 0 {
+            print("  ✘ make fejlede - de sidste linjer:")
+            let ml = read("{TMP}/make.log").lines()
+            for j in range(max(0, ml.len - 12), ml.len) { print("    " + ml[j]) }
+            fail "make fejlede"
+        }
+        print("  ✔ dsh er bygget og installeret")
+    }
+}
+
+# ═══════════════════════ 3. TEST ═════════════════════════════════════
+# Hver test er et lille program. Det køres med dsh og som Violet-binær,
+# og de to udskrifter skal være ens.
+# Hver test er linjer i '...' (rå tekst: ingen {} udfyldes, og " må stå frit)
+let TESTS = [
+    ["liste i map", [
+        'let R = {"hej": ["a", "b"], "nr": [7, 8]}',
+        'fn b1(n) {',
+        '    let l = R[n]',
+        '    return l[1]',
+        '}',
+        'fn b2(n) {',
+        '    let l = R[n]',
+        '    let x = l[1]',
+        '    return x',
+        '}',
+        'fn b3(n) { return R[n] }',
+        'fn b5(n) { return R[n][1] }',
+        'print("{b1("hej")} {b2("hej")} {b3("hej")} {b5("hej")} {b1("nr") + 1}")']],
+    ["tilfældig replik", [
+        'let REPLIK = {"hej": ["a", "b", "c"], "slet_spørg": ["d"]}',
+        'fn tilfældig(navn) {',
+        '    let l = REPLIK[navn]',
+        '    return l[random(l.len)]',
+        '}',
+        'let s = tilfældig("slet_spørg")',
+        'print(s.upper())']],
+    ["map i map", [
+        'let M = {"a": {"x": 1, "y": "to"}}',
+        'fn hent(k, f) { return M[k][f] }',
+        'print("{hent("a", "x") + 1} {hent("a", "y")}")']],
+    ["blandet return", [
+        'fn f(n) {',
+        '    if n == 0 { return "nul" }',
+        '    if n == 1 { return 1.5 }',
+        '    if n == 2 { return [1, 2] }',
+        '    return nil',
+        '}',
+        'print("{f(0)} {f(1)} {f(2)} {f(3)}")']],
+    ["tom liste og push", [
+        'let l = []',
+        'fn fyld() {',
+        '    l.push({"navn": "a", "tal": 3})',
+        '    l.push({"navn": "b", "tal": 4})',
+        '}',
+        'fn første() { return l[0] }',
+        'fyld()',
+        'let s = første()',
+        'print("{s.navn} {s.tal * 2} {l.len}")']],
+    ["map-opslag der mangler", [
+        'let d = {}',
+        'fn slå_op(k) {',
+        '    if d.has(k) { return d[k] }',
+        '    return "ingen"',
+        '}',
+        'd["x"] = "fundet"',
+        'print("{slå_op("x")} {slå_op("y")}")']],
+    ["tekst og tal", [
+        'fn timer(m) {',
+        '    let t = int(m / 60)',
+        '    let r = int(m - t * 60)',
+        '    return "{t} t {r} min"',
+        '}',
+        'print(timer(125))',
+        'print("{7 / 2} {7.0 / 2} {10 % 3} {len("æøå")}")',
+        'let ord = "a,b,,c".split(",")',
+        'print("{ord.len} {ord.join("-")}")']],
+    ["løkker", [
+        'let sum = 0',
+        'for i in range(5) { sum += i }',
+        'let j = 0',
+        'while j < 3 { j += 1 }',
+        'let ud = []',
+        'for x in [3, 1, 2] { ud.push(x * 10) }',
+        'print("{sum} {j} {ud}")']],
+]
+
+overskrift("3. Tester dsh mod Violet")
+let kan_bygge = which("hare") != nil
+if not kan_bygge { print("  (hare findes ikke - tester kun at dsh kører programmerne)") }
+let n = 0
+for tst in TESTS {
+    n += 1
+    let navn = tst[0]
+    let f = "{TMP}/test{n}.Dash"
+    let bin = "{TMP}/test{n}-bin"
+    write(f, tst[1].join("\n") + "\n")
+    try dsh $f > "{TMP}/test{n}.dsh" 2>&1
+    let a = read("{TMP}/test{n}.dsh").trim()
+    if not kan_bygge {
+        print("  · {navn}: {a}")
+        continue
+    }
+    rm -f $bin
+    try dsh build $f -o $bin > "{TMP}/test{n}.byg" 2>&1
+    if not exists(bin) {
+        print("  ✘ {navn}: Violet kunne ikke bygge den (se {TMP}/test{n}.byg)")
+        fejl_i_alt += 1
+        continue
+    }
+    try $bin > "{TMP}/test{n}.vio" 2>&1
+    let b = read("{TMP}/test{n}.vio").trim()
+    if a == b {
+        print("  ✔ {navn}")
+    } else {
+        print("  ✘ {navn}")
+        print("      dsh:    {a}")
+        print("      Violet: {b}")
+        fejl_i_alt += 1
+    }
+}
+
+# ═══════════════════════ 4. APPS ═════════════════════════════════════
+# Violet gør fn'er til "void", når den tror, de ikke returnerer noget.
+# Har sådan en fn alligevel "return <noget>", bliver svaret nil i binæren.
+
+fn mangle(s) {
+    return s.replace("æ", "ae").replace("ø", "oe").replace("å", "aa").replace("Æ", "AE").replace("Ø", "OE").replace("Å", "AA")
+}
+
+# fn-navn → listen af det, den returnerer ("return x" → "x")
+fn returnerer(kilde) {
+    let svar = {}
+    let navn = ""
+    for l in kilde.lines() {
+        let t = l.trim()
+        if t.starts_with("fn ") and t.contains("(") {
+            navn = mangle(t.split("(")[0].replace("fn ", "").trim())
+            if not svar.has(navn) { svar[navn] = [] }
+        }
+        if navn != "" {
+            # "return x" midt på linjen tæller også (fn f() { return x })
+            let dele = l.split("return ")
+            if dele.len > 1 and not t.starts_with("#") {
+                let v = dele[1].replace('}', "").trim()
+                if v != "" and v != "nil" { svar[navn].push(v) }
+            }
+        }
+        if l == '}' { navn = "" }
+    }
+    return svar
+}
+
+# "return lav_x(a, b)" er ok, hvis lav_x selv er tom - så er svaret nil
+# begge steder. Kun andre værdier er en fejl.
+fn rigtig_værdi(v, tomme) {
+    if v.contains("(") {
+        let kaldt = mangle(v.split("(")[0].trim())
+        if tomme.has(kaldt) { return false }
+    }
+    return true
+}
+
+overskrift("4. Kigger dine apps igennem")
+let apps = glob("{DASH}/eksempler/*.Dash")
+let fundet = 0
+for app in apps {
+    try dsh hare $app > "{TMP}/app.ha" 2> /dev/null
+    if status != 0 { continue }
+    let ret = returnerer(read(app))
+    let kort = app.replace("{DASH}/", "")
+    # først: hvilke fn'er gør Violet tomme?
+    let tomme = {}
+    for l in read("{TMP}/app.ha").lines() {
+        if l.starts_with("fn f") and l.contains("(void | failed)") {
+            # "fn f12_tegn_spil(...) (void | failed) = {" → "tegn_spil"
+            let hn = l.split("(")[0].replace("fn ", "")
+            let dele = hn.split("_")
+            let fn_navn = ""
+            for i in range(1, dele.len) {
+                if i > 1 { fn_navn += "_" }
+                fn_navn += dele[i]
+            }
+            tomme[fn_navn] = true
+        }
+    }
+    # så: returnerer nogen af dem alligevel en rigtig værdi?
+    for fn_navn in tomme.keys {
+        if ret.has(fn_navn) {
+            for v in ret[fn_navn] {
+                if rigtig_værdi(v, tomme) {
+                    print("  ✘ {kort}: {fn_navn}() har \"return {v}\", men Violet tror den er tom")
+                    fundet += 1
+                    break
+                }
+            }
+        }
+    }
+}
+if fundet == 0 { print("  ✔ ingen fn'er med den fejl i {apps.len} apps") }
+fejl_i_alt += fundet
+
+print("")
+if fejl_i_alt == 0 {
+    print("💜✔ Alt ser godt ud!")
+} else {
+    print("💜✘ {fejl_i_alt} fejl fundet - send mig udskriften")
+}
