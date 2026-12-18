@@ -10,6 +10,36 @@ A script language with super speed — inspired by Dash Parr. Files are called
 > The original README is [README.md](README.md) (Danish).
 
 
+## New in 0.18 «Tia» 🎁
+
+Tia brings Christmas presents — and the biggest one is that your commands can
+now race each other:
+
+```dash
+race {
+    curl -s https://mirror1.example/file.iso -o file.iso
+} or {
+    curl -s https://mirror2.example/file.iso -o file.iso
+}
+print("mirror number {vinder()} won")
+```
+
+`race { … } or { … }` runs every branch at the same time. The first one to
+finish without an error wins — the others are stopped mid-race. `vinder()`
+("winner") gives the number of the winning branch. See `eksempler/race.Dash`.
+
+Also new in Tia:
+
+- `dsh watch file.Dash` runs your script again every time you save 👀
+- A line starting with `+`, `-`, `*`, `/`, `and` or `or` continues the line
+  above — so long expressions can be split over several lines
+- Violet: `x.id` on a map inside a list no longer gives nil
+- `VIPER_SCALE` can now be a decimal, e.g. `VIPER_SCALE=1.5`
+- `tools/violet-tjek.Dash` checks dsh and all your apps for known Violet bugs
+- New programs: **Snorkel Santa** 🎅🤿 (the Christmas present for everyone
+  who uses Dash) and **SFX Studio** 🎛️ — add cartoon sound effects to your
+  Suno songs
+
 ## New in 0.17 «Lulu» 🌊
 
 Dash now runs across the water so fast he never sinks:
