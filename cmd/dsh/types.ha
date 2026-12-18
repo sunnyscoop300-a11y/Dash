@@ -213,8 +213,11 @@ fn texpr(e: *expr) ty = {
 		const o = texpr(i.obj);
 		texpr(i.idx);
 		let r = 0u16;
-		if (o.b & T_LIST != 0) r |= o.le;
-		if (o.b & T_MAP != 0) r |= o.me | T_NIL;
+		// ukendt indhold (fx en liste inde i et map) er "hvad som helst" —
+		// ellers bliver typen 0, og så tror Violet, at en fn der returnerer
+		// det, ikke returnerer noget
+		if (o.b & T_LIST != 0) r |= if (o.le == 0) T_ANY else o.le;
+		if (o.b & T_MAP != 0) r |= (if (o.me == 0) T_ANY else o.me) | T_NIL;
 		if (o.b & T_STR != 0) r |= T_STR;
 		return t(r);
 	case let a: e_attr => return tattr(texpr(a.obj), a.name);
@@ -235,13 +238,15 @@ fn tvar(name: str) ty = {
 	if (find_fn(name) is size) return t(T_FN);
 	return NONE;
 };
-
+// Et map eller en liste i en liste husker ikke, hvad der er i den (0).
+// Så kan et felt være hvad som helst — ikke kun nil.
+fn elem(b: u16) u16 = if (b == 0) T_ANY else b;
 fn tattr(o: ty, name: str) ty = {
 	let r = NONE;
 	switch (name) {
 	case "len" => return t(T_INT);
 	case "first", "last" =>
-		if (o.b & T_LIST != 0) r.b |= o.le | T_NIL;
+		if (o.b & T_LIST != 0) r.b |= (if (o.le == 0) T_ANY else o.le) | T_NIL;
 	case "name", "dir", "stem", "ext" =>
 		if (o.b & T_STR != 0) r.b |= T_STR;
 	case "keys" =>
@@ -254,7 +259,7 @@ fn tattr(o: ty, name: str) ty = {
 	};
 	// felter i et map: m.navn
 	if (o.b & T_MAP != 0 && name != "len" && name != "keys" && name != "values" && name != "chars") {
-		r.b |= o.me | T_NIL;
+		r.b |= (if (o.me == 0) T_ANY else o.me) | T_NIL;
 	};
 	return r;
 };

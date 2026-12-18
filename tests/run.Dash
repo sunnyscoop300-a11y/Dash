@@ -51,6 +51,8 @@ tjek(kør(kode(['let x = $(echo hej | tr a-z A-Z)', 'echo $x'])), "HEJ", "captur
 tjek(kør(kode(['let f = "/tmp/dsh test fil"', 'echo med mellemrum > $f', 'cat $f', 'rm $f'])),
     "med mellemrum", "mellemrum i filnavne")
 tjek(kør(kode(['try false', 'echo $status'])), "1", "try + status")
+tjek(kør(kode(['let s = "a"', '    + "b"', '    + "c"', 'echo $s'])), "abc", "linje med + fortsætter (Tia)")
+tjek(kør(kode(['let t = 1 > 0', '    and 2 > 1', 'echo "{t}"'])), "true", "linje med and fortsætter (Tia)")
 tjek(kør(kode(['let l = ["a", "b"]', 'echo $l'])), "a b", "liste bliver til argumenter")
 tjek($(try $D -e "for i in range(4) parallel 4 \{ true }\necho ok" 2> /dev/null), "ok", "parallel")
 # ── 0.14: 2>&1, &> og jobs med &( ) / wait() / running() ──
@@ -127,6 +129,13 @@ if HARE {
     har($(try /tmp/violet-f 2>&1), "division med nul", "violet build: fejlbesked")
     try $D build /tmp/violet-f.Dash -o /tmp/violet-s --strip > /dev/null 2>&1
     har($(try /tmp/violet-s 2>&1), "division med nul", "violet build --strip")
+    # tekst fra et map inde i en liste (SCC-kortene): må ikke blive nil i Violet
+    write("/tmp/violet-k.Dash", kode(['let L = [{"id": "a"}, {"id": "b"}]', 'fn hent() {',
+        '    for x in L {', '        if x.id == "b" { return x.id }', '    }', '    return "ingen"', '}',
+        'echo "{hent()}"', '']))
+    try $D build /tmp/violet-k.Dash -o /tmp/violet-k > /dev/null 2>&1
+    tjek($(try /tmp/violet-k 2>&1), "b", "violet build: x.id fra map i liste (Tia)")
+    rm -f /tmp/violet-k /tmp/violet-k.Dash
     rm -f /tmp/violet-b /tmp/violet-b.Dash /tmp/violet-basis /tmp/violet-f /tmp/violet-f.Dash /tmp/violet-s
 }
 

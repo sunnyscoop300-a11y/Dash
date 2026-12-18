@@ -95,6 +95,24 @@ fn radix_digit(c: u8, mark: u8) (u8 | void) = {
 	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
 };
 
+// Starter den næste linje med en operator (+ - * / and or) efterfulgt af
+// mellemrum? Så fortsætter udtrykket fra linjen før — ligesom med '\'.
+//   let j = "a"
+//       + "b"
+fn continues(src: []u8, nl: size) bool = {
+	let j = nl + 1;
+	for (j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\r')) j += 1;
+	if (j + 1 >= len(src)) return false;
+	const c = src[j], d = src[j + 1];
+	const blank = (d == ' ' || d == '\t');
+	if ((c == '+' || c == '-' || c == '*' || c == '/') && blank) return true;
+	if (c == 'o' && d == 'r' && j + 2 < len(src)
+			&& (src[j + 2] == ' ' || src[j + 2] == '\t')) return true;
+	if (c == 'a' && d == 'n' && j + 3 < len(src) && src[j + 2] == 'd'
+			&& (src[j + 3] == ' ' || src[j + 3] == '\t')) return true;
+	return false;
+};
+
 fn lex(src: []u8, line: int) ([]token | failed) = {
 	let toks: []token = [];
 	let i = 0z, depth = 0, space = true;
@@ -111,7 +129,9 @@ fn lex(src: []u8, line: int) ([]token | failed) = {
 			continue;
 		};
 		if (c == '\n') {
-			if (depth == 0) append(toks, token { kind = tkind::NL, val = "\n", line = line, pos = i, space = space, ... })!;
+			if (depth == 0 && !continues(src, i)) {
+				append(toks, token { kind = tkind::NL, val = "\n", line = line, pos = i, space = space, ... })!;
+			};
 			line += 1; i += 1; space = true;
 			continue;
 		};
