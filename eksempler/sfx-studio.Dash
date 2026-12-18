@@ -1,0 +1,754 @@
+#!/usr/bin/env dsh
+# sfx-studio.Dash — SFX STUDIO 🎛️ lydeffekter oven på din AI-musik, i Dash med JJGui
+# bob-navn: SFX Studio
+# bob-kategori: program
+# bob-farve: #e23b2e
+# bob-om: Læg cartoon-lydeffekter (GULP, BØVS, jordskælv, publikum …) præcis hvor du vil i dine Suno-sange. Lydbølge-tidslinje, pitch, volumen, bas, ekko og fade, forhåndslyt og eksport til MP3, WAV og FLAC.
+#
+#   dsh eksempler/sfx-studio.Dash [sang.mp3]
+#
+# Sådan bruges den:
+#   1. Skriv stien til sangen og tryk HENT SANG (eller giv den som argument).
+#   2. Klik på lydbølgen for at sætte markøren (den gule streg).
+#   3. Klik på en lyd i LYDE — den lægges ind ved markøren.
+#   4. Klik på en lyd på SFX-sporet for at vælge den: træk den, skru på
+#      volumen, pitch, bas, ekko og fade, eller tryk Delete for at fjerne den.
+#   5. AFSPIL lytter fra markøren (med lydene på), EKSPORT laver den færdige fil
+#      ved siden af sangen: "Titel (SFX).mp3" — tags og cover følger med.
+#
+# Hjul = zoom, ←/→ = rul, mellemrum = afspil/stop.
+# Dine egne lyde: læg .wav/.mp3/.flac i ~/sfx-studio/lyde/ (eller brug IMPORTÉR).
+# Projektet gemmes af sig selv i ~/sfx-studio/<sang>.sfx
+#
+# POWERED BY DASH — COMPILED BY VIOLET
+
+let HJ = env("HOME", ".")
+let DATA = "{HJ}/.local/share/sfx-studio"
+let INDBYGGET = "{DATA}/lyde"
+let MINE = "{HJ}/sfx-studio/lyde"
+let PROJ = "{HJ}/sfx-studio"
+let TMP = "/tmp/sfx-studio"
+mkdir -p $INDBYGGET $MINE $PROJ $TMP
+
+# ── det indbyggede bibliotek: laves én gang med ffmpeg (ren syntese, ingen download) ──
+# [navn, filnavn, ffmpeg-argumenter]
+let OPSKRIFTER = [
+    ["Gulp", "gulp.wav", ["-f", "lavfi", "-i",
+        "aevalsrc=exprs='lt(t,0.05)*sin(2*PI*(420*t-1800*t*t))*t/0.05 + gte(t,0.05)*sin(2*PI*(16.5 + 240*(t-0.05) - 220*(t-0.05)*(t-0.05)))*exp(-9*(t-0.05))':s=44100:d=0.38",
+        "-af", "lowpass=f=1400,volume=0.9,alimiter=limit=0.95"]],
+    ["Kæmpe gulp", "gulp-kaempe.wav", ["-f", "lavfi", "-i",
+        "aevalsrc=exprs='sin(2*PI*(260*t-95*t*t))*min(1,t/0.08)*exp(-1.6*t)*(1+0.35*sin(2*PI*7*t))':s=44100:d=1.4",
+        "-af", "lowpass=f=900,bass=g=6,volume=1.1,alimiter=limit=0.95"]],
+    ["Bøvs", "boevs2.wav", ["-f", "lavfi", "-i",
+        "aevalsrc=exprs='(exp(-7*mod(92*t-9*t*t+1.2*sin(2*PI*2.3*t)+0.4*sin(2*PI*7*t),1))-0.14)*min(1,t/0.06)*min(1,(2.2-t)/0.5)*(0.55+0.45*abs(sin(2*PI*19*t)))':s=44100:d=2.2",
+        "-af", "highpass=f=45,equalizer=f=520:t=q:w=1.2:g=9,equalizer=f=1100:t=q:w=1.5:g=4,equalizer=f=180:t=q:w=1:g=3,lowpass=f=1800,volume=3,alimiter=limit=0.95"]],
+    ["Jordskælv", "jordskaelv.wav", ["-f", "lavfi", "-i", "anoisesrc=color=brown:a=0.9:d=4:r=44100",
+        "-af", "lowpass=f=110,tremolo=f=6:d=0.5,afade=t=in:d=0.6,afade=t=out:st=2.6:d=1.4,bass=g=8,volume=2,alimiter=limit=0.95"]],
+    ["Metal raslen", "metal.wav", ["-f", "lavfi", "-i",
+        "aevalsrc=exprs='lt(mod(t*23,1),0.04)*(sin(2*PI*1830*t)+0.7*sin(2*PI*2710*t)+0.5*sin(2*PI*4120*t))*exp(-3*mod(t*23,1))':s=44100:d=1.6",
+        "-af", "highpass=f=600,afade=t=out:st=1.0:d=0.6,volume=0.6,alimiter=limit=0.95"]],
+    ["Publikum gisper", "gisp.wav", ["-f", "lavfi", "-i", "anoisesrc=color=pink:a=0.6:d=1.1:r=44100",
+        "-af", "highpass=f=700,lowpass=f=2600,afade=t=in:d=0.12,afade=t=out:st=0.35:d=0.75,volume=7,alimiter=limit=0.9"]],
+    ["Publikum jubler", "jubel.wav", ["-f", "lavfi", "-i", "anoisesrc=color=pink:a=0.7:d=5:r=44100",
+        "-af", "highpass=f=350,lowpass=f=2400,tremolo=f=3.5:d=0.35,afade=t=in:d=0.8,afade=t=out:st=3.6:d=1.4,volume=5,alimiter=limit=0.9"]],
+    ["Stilhed 3 sek", "stilhed.wav", ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "3"]]
+]
+
+fn lav_bibliotek() {
+    for o in OPSKRIFTER {
+        let ud = "{INDBYGGET}/{o[1]}"
+        if exists(ud) { continue }
+        echo "🎛️  laver {o[0]} …"
+        let fa = ["-y", "-v", "error"] + o[2] + ["-ar", "44100", "-ac", "2", ud]
+        try ffmpeg $fa
+    }
+}
+lav_bibliotek()
+
+fn varighed(fil) {
+    let d = $(try ffprobe -v error -show_entries format=duration -of csv=p=0 $fil).trim()
+    if d == "" or d == "N/A" { return 0.0 }
+    return float(d)
+}
+
+let bibliotek = []    # hver lyd: {"navn", "fil", "dur", "egen"}
+fn læs_bibliotek() {
+    bibliotek = []
+    for o in OPSKRIFTER {
+        let f = "{INDBYGGET}/{o[1]}"
+        if exists(f) { bibliotek.push({"navn": o[0], "fil": f, "dur": varighed(f), "egen": false}) }
+    }
+    let egne = glob("{MINE}/*.wav") + glob("{MINE}/*.mp3") + glob("{MINE}/*.flac") + glob("{MINE}/*.ogg")
+    for f in egne {
+        bibliotek.push({"navn": f.stem, "fil": f, "dur": varighed(f), "egen": true})
+    }
+}
+læs_bibliotek()
+
+# ── vinduet ──
+let W = 1400
+let H = 900
+let S = 2
+window("SFX Studio", W, H)
+
+# farver: Incredibles-rød, orange fart-striber, sort og cremehvid
+let BUND = "#0e0c10"
+let PANEL = "#1a171f"
+let PANEL2 = "#26222d"
+let RØD = "#e23b2e"
+let ORANGE = "#ff9a1f"
+let GUL = "#ffd23f"
+let CREME = "#f4ecdc"
+let DÆMP = "#9a92a8"
+let GRØN = "#6fd08c"
+let BLÅ = "#4fb4ff"
+let SFX_FARVER = ["#ff9a1f", "#4fb4ff", "#e05cc8", "#6fd08c", "#ffd23f", "#ff6b5a", "#8f7bff", "#3fd8c8"]
+
+# ── tilstand ──
+let sang = ""            # stien til sangen
+let sang_dur = 0.0
+let kontur = nil         # bytes: lydbølgens kontur, 400 værdier i sekundet (16-bit)
+let kontur_n = 0
+let kontur_max = 1
+let KONTUR_HZ = 400
+let lyde = []            # placerede lyde: {"navn", "fil", "dur", "t", "vol", "pitch", "bas", "ekko", "fade"}
+let valgt = -1
+let markør = 0.0
+let vis_fra = 0.0        # tidslinjens venstre kant (sek)
+let vis_len = 30.0       # hvor mange sekunder der vises
+let søjler = []          # cache: højde pr. pixelsøjle
+let søjler_nøgle = ""
+let spiller = nil
+let spil_fra = 0.0
+let spil_tid = 0.0
+let træk = -1            # nr. på lyden der trækkes
+let træk_dx = 0.0
+let format = "mp3"
+let melding = "Skriv stien til en sang og tryk HENT SANG."
+let melding_farve = DÆMP
+let t = 0.0
+
+fn sig(farve, tekst) {
+    melding = tekst
+    melding_farve = farve
+}
+
+# tal med én decimal: 1.25 → "1.3"
+fn d1(x) {
+    let neg = x < 0
+    let n = int(abs(x) * 10 + 0.5)
+    let s = "{int(n / 10)}.{n % 10}"
+    if neg { s = "-" + s }
+    return s
+}
+
+# sekunder → "1:05.3"
+fn tid(s) {
+    if s < 0 { s = 0.0 }
+    let m = int(s / 60)
+    let rest = s - m * 60
+    let hele = int(rest)
+    let tiendel = int((rest - hele) * 10)
+    let ss = "{hele}"
+    if hele < 10 { ss = "0{hele}" }
+    return "{m}:{ss}.{tiendel}"
+}
+
+# ── projektfilen: én linje pr. lyd ──
+fn proj_fil() { return "{PROJ}/{sang.stem}.sfx" }
+
+fn gem() {
+    if sang == "" { return nil }
+    let ud = []
+    for l in lyde {
+        let e = "0"
+        if l["ekko"] { e = "1" }
+        let f = "0"
+        if l["fade"] { f = "1" }
+        ud.push([l["navn"], l["fil"], "{l["t"]}", "{l["vol"]}", "{l["pitch"]}", "{l["bas"]}", e, f].join("\t"))
+    }
+    write(proj_fil(), ud.join("\n") + "\n")
+}
+
+fn læs_projekt() {
+    lyde = []
+    if not exists(proj_fil()) { return nil }
+    for linje in read(proj_fil()).lines() {
+        if linje.trim() == "" { continue }
+        let d = linje.split("\t")
+        if d.len < 8 or not exists(d[1]) { continue }
+        lyde.push({"navn": d[0], "fil": d[1], "dur": varighed(d[1]), "t": float(d[2]), "vol": float(d[3]),
+                   "pitch": float(d[4]), "bas": int(d[5]), "ekko": d[6] == "1", "fade": d[7] == "1"})
+    }
+}
+
+# ── åbn en sang: varighed + lydbølgens kontur ──
+fn åbn(sti) {
+    let s = sti.trim()
+    if s.starts_with("~/") { s = HJ + s.replace("~", "") }
+    if s.starts_with("'") or s.starts_with("\"") {
+        let r = ""
+        let n = 0
+        for c in s {
+            if n > 0 and n < s.len - 1 { r = r + c }
+            n += 1
+        }
+        s = r
+    }
+    if not exists(s) {
+        sig(RØD, "Kan ikke finde filen: {s}")
+        return nil
+    }
+    sig(GUL, "Læser {s.name}...")
+    let d = varighed(s)
+    if d <= 0 {
+        sig(RØD, "ffmpeg kan ikke læse {s.name}")
+        return nil
+    }
+    let raw = "{TMP}/kontur.raw"
+    rm -f $raw
+    try ffmpeg -y -v error -i $s -vn -af "aformat=channel_layouts=stereo,aeval=exprs='(abs(val(0))+abs(val(1)))/2':channel_layout=mono,aresample={KONTUR_HZ}" -f s16le -ac 1 $raw
+    if not exists(raw) {
+        sig(RØD, "Kunne ikke lave lydbølgen til {s.name}")
+        return nil
+    }
+    if kontur != nil { free_bytes(kontur) }
+    kontur = read_bytes(raw)
+    kontur_n = int(bytes_len(kontur) / 2)
+    # højeste værdi, så bølgen fylder panelet
+    kontur_max = 1
+    let i = 0
+    while i < kontur_n {
+        let v = s16(rd16(kontur, i * 2))
+        if v > kontur_max { kontur_max = v }
+        i += 7
+    }
+    sang = s
+    sang_dur = d
+    vis_fra = 0.0
+    vis_len = min(60.0, d)
+    markør = 0.0
+    valgt = -1
+    søjler_nøgle = ""
+    læs_projekt()
+    sig(GRØN, "{s.name} · {tid(d)} · {lyde.len} lyde i projektet")
+}
+
+# ── lyden sammensat: ffmpeg-argumenter for sang + alle lyde ──
+# fra/længde: kun et stykke (til forhåndslyt); længde 0 = hele sangen
+fn mix_args(fra, længde, ud, eksport) {
+    let fa = ["-y", "-v", "error"]
+    if længde > 0 { fa = fa + ["-ss", "{fra}", "-t", "{længde}"] }
+    fa = fa + ["-i", sang]
+    let dele = ["[0:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[s0]"]
+    let navne = "[s0]"
+    let n = 0
+    for l in lyde {
+        let start = l["t"] - fra
+        let slut = start + l["dur"] / l["pitch"]
+        if slut < 0 { continue }
+        if længde > 0 and start > længde { continue }
+        n += 1
+        fa = fa + ["-i", l["fil"]]
+        let kæde = ["aresample=44100", "aformat=sample_rates=44100:channel_layouts=stereo"]
+        let afklip = 0.0
+        if start < 0 {
+            afklip = -start
+            start = 0.0
+        }
+        if l["pitch"] != 1.0 { kæde = kæde + ["asetrate={int(44100 * l["pitch"])}", "aresample=44100"] }
+        if afklip > 0 { kæde.push("atrim=start={afklip}") }
+        kæde.push("volume={l["vol"]}")
+        if l["bas"] > 0 { kæde.push("bass=g={l["bas"]}:f=90") }
+        if l["ekko"] { kæde.push("aecho=0.8:0.7:140|280:0.35|0.18") }
+        if l["fade"] {
+            let d = l["dur"] / l["pitch"]
+            kæde.push("afade=t=in:d=0.04")
+            kæde.push("afade=t=out:st={max(0.0, d - 0.35)}:d=0.35")
+        }
+        kæde.push("adelay=delays={int(start * 1000)}:all=1")
+        dele.push("[{n}:a]" + kæde.join(",") + "[x{n}]")
+        navne = navne + "[x{n}]"
+    }
+    dele.push(navne + "amix=inputs={n + 1}:normalize=0:duration=first,alimiter=limit=0.98[ud]")
+    fa = fa + ["-filter_complex", dele.join(";"), "-map", "[ud]"]
+    if eksport {
+        # behold tags og cover fra den oprindelige fil
+        fa = fa + ["-map", "0:v?", "-map_metadata", "0"]
+        if format == "mp3" { fa = fa + ["-c:v", "copy", "-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"] }
+        else if format == "flac" { fa = fa + ["-c:v", "copy", "-c:a", "flac"] }
+        else { fa = fa + ["-c:a", "pcm_s16le"] }
+    }
+    fa.push(ud)
+    return fa
+}
+
+# ── afspilning (mpv, ellers ffplay) ──
+fn stop() {
+    if spiller != nil and running(spiller) { try kill(spiller) }
+    spiller = nil
+}
+
+fn afspil() {
+    if sang == "" {
+        sig(RØD, "Åbn en sang først.")
+        return nil
+    }
+    stop()
+    let stykke = min(40.0, sang_dur - markør)
+    if stykke <= 0.1 { return nil }
+    let ud = "{TMP}/lyt.wav"
+    rm -f $ud
+    sig(GUL, "Blander {d1(stykke)} sek...")
+    let fa = mix_args(markør, stykke, ud, false)
+    try ffmpeg $fa 2> "{TMP}/ffmpeg.txt"
+    if not exists(ud) {
+        sig(RØD, "ffmpeg fejlede — se {TMP}/ffmpeg.txt")
+        return nil
+    }
+    if which("mpv") != nil {
+        spiller = &(mpv --no-video --really-quiet $ud < /dev/null > /dev/null 2> /dev/null)
+    } else {
+        spiller = &(ffplay -nodisp -autoexit -loglevel quiet $ud < /dev/null > /dev/null 2> /dev/null)
+    }
+    spil_fra = markør
+    spil_tid = 0.0
+    sig(GRØN, "Spiller fra {tid(markør)}  (40 sek ad gangen · mellemrum stopper)")
+}
+
+fn eksporter() {
+    if sang == "" {
+        sig(RØD, "Åbn en sang først.")
+        return nil
+    }
+    stop()
+    let ud = "{sang.dir}/{sang.stem} (SFX).{format}"
+    let tmpud = "{TMP}/eksport.{format}"
+    rm -f $tmpud
+    sig(GUL, "Eksporterer...")
+    let fa = mix_args(0.0, 0.0, tmpud, true)
+    try ffmpeg $fa 2> "{TMP}/ffmpeg.txt"
+    if not exists(tmpud) {
+        sig(RØD, "Eksport fejlede — se {TMP}/ffmpeg.txt")
+        return nil
+    }
+    mv $tmpud $ud
+    sig(GRØN, "Gemt: {ud.name}")
+}
+
+fn tilføj(lyd) {
+    if sang == "" {
+        sig(RØD, "Åbn en sang først.")
+        return nil
+    }
+    lyde.push({"navn": lyd["navn"], "fil": lyd["fil"], "dur": lyd["dur"], "t": markør,
+               "vol": 1.0, "pitch": 1.0, "bas": 0, "ekko": false, "fade": false})
+    valgt = lyde.len - 1
+    gem()
+    sig(GRØN, "{lyd["navn"]} lagt ind ved {tid(markør)}")
+}
+
+fn slet_valgt() {
+    if valgt < 0 or valgt >= lyde.len { return nil }
+    let ny = []
+    for i in range(0, lyde.len) { if i != valgt { ny.push(lyde[i]) } }
+    let navn = lyde[valgt]["navn"]
+    lyde = ny
+    valgt = -1
+    gem()
+    sig(DÆMP, "{navn} fjernet")
+}
+
+fn importer(sti) {
+    let s = sti.trim()
+    if s.starts_with("~/") { s = HJ + s.replace("~", "") }
+    if not exists(s) {
+        sig(RØD, "Kan ikke finde lyden: {s}")
+        return nil
+    }
+    cp $s "{MINE}/{s.name}"
+    læs_bibliotek()
+    sig(GRØN, "{s.name} er nu i dit bibliotek")
+}
+
+# ── tegnehjælp ──
+fn knap(x, y, b, h, tekst, aktiv, farve) {
+    let m = mouse()
+    let over = m[0] >= x and m[0] < x + b and m[1] >= y and m[1] < y + h
+    let f = PANEL2
+    if aktiv { f = farve } else if over { f = "#332d3c" }
+    round_rect(x, y, b, h, 10, f)
+    let tf = CREME
+    if aktiv { tf = BUND } else if over { tf = ORANGE }
+    text(x + (b - text_width(tekst, S)) / 2, y + (h - 16 * S) / 2, tekst, tf, S)
+    return over and clicked()
+}
+
+fn lille_knap(x, y, tekst) {
+    let m = mouse()
+    let over = m[0] >= x and m[0] < x + 40 and m[1] >= y and m[1] < y + 34
+    let f = PANEL2
+    if over { f = "#332d3c" }
+    round_rect(x, y, 40, 34, 8, f)
+    text(x + (40 - text_width(tekst, S)) / 2, y + 1, tekst, CREME, S)
+    return over and clicked()
+}
+
+fn inde(x, y, b, h) {
+    let m = mouse()
+    return m[0] >= x and m[0] < x + b and m[1] >= y and m[1] < y + h
+}
+
+# tidslinjens geometri
+let TX = 20
+let TB = W - 40
+let BY = 150          # lydbølgen
+let BH = 230
+let LY = 410          # SFX-sporet
+let LH = 64
+
+fn x_til_t(x) { return vis_fra + (x - TX) * vis_len / TB }
+fn t_til_x(s) { return TX + (s - vis_fra) * TB / vis_len }
+
+# søjlehøjderne for det udsnit der vises (regnes kun om, når udsnittet ændres)
+fn byg_søjler() {
+    let nøgle = "{vis_fra}:{vis_len}:{kontur_n}"
+    if nøgle == søjler_nøgle { return nil }
+    søjler_nøgle = nøgle
+    søjler = []
+    if kontur == nil { return nil }
+    let pr = vis_len * KONTUR_HZ / TB      # værdier pr. pixelsøjle
+    let trin = max(1, int(pr / 12))       # ved stor zoom-ud: kig på hver n'te værdi
+    let x = 0
+    while x < TB {
+        let a = int((vis_fra * KONTUR_HZ) + x * pr)
+        let b = int((vis_fra * KONTUR_HZ) + (x + 1) * pr)
+        if b <= a { b = a + 1 }
+        let top = 0
+        let i = a
+        while i < b and i < kontur_n {
+            if i >= 0 {
+                let v = s16(rd16(kontur, i * 2))
+                if v > top { top = v }
+            }
+            i += trin
+        }
+        søjler.push(top)
+        x += 1
+    }
+}
+
+# ── start med en sang fra kommandolinjen ──
+if args.len > 0 { åbn(args[0]) }
+let skud = env("SFX_SKUD", "")
+let skud_n = 0
+
+while frame() {
+    let dt = min(delta(), 0.05)
+    t += dt
+    let m = mouse()
+    if key("esc") and not focused() { break }
+
+    # afspilningslinjen følger med
+    if spiller != nil {
+        if running(spiller) { spil_tid += dt } else { spiller = nil }
+    }
+
+    # tastatur
+    if not focused() {
+        if pressed("space") {
+            if spiller != nil { stop() } else { afspil() }
+        }
+        if pressed("delete") or pressed("backspace") { slet_valgt() }
+        if key("left") { vis_fra = max(0.0, vis_fra - vis_len * dt) }
+        if key("right") { vis_fra = min(max(0.0, sang_dur - vis_len), vis_fra + vis_len * dt) }
+    }
+
+    clear(BUND)
+
+    # ── toplinje: fart-striber som Dash løber ──
+    rect(0, 0, W, 64, "#15121a")
+    let st = 0
+    while st < 6 {
+        let sx = int((t * 260 + st * 170) % (W + 200)) - 200
+        rect(sx, 14 + st * 7, 120 - st * 12, 3, "#ff9a1f30")
+        st += 1
+    }
+    rect(0, 64, W, 3, RØD)
+    circle(40, 32, 20, RØD)
+    circle(40, 32, 13, BUND)
+    text(33, 16, "D", ORANGE, S)
+    text(74, 8, "SFX STUDIO", CREME, 3)
+    text(78, 46, "POWERED BY DASH · COMPILED BY VIOLET", DÆMP, 1)
+    if sang != "" {
+        let info = "{sang.name}  ·  {tid(sang_dur)}"
+        if text_width(info, S) > 620 { info = sang.name }
+        text(W - text_width(info, S) - 24, 16, info, ORANGE, S)
+    }
+
+    # ── åbn en sang ──
+    let sti = textbox("sang", TX, 78, 1080, {"h": 40, "r": 12, "tom": "~/Music/OLGAR - WITCH MAKER ORDER!!/03 - SUPREME GALACTIC TACO QUEEN!!.mp3",
+        "bund": PANEL, "kant": "#e23b2e60", "fokus": ORANGE, "tekst": CREME, "dæmp": DÆMP})
+    if knap(TX + 1094, 78, 266, 40, "HENT SANG", false, RØD) or submitted("sang") { åbn(sti) }
+
+    # ── lydbølgen ──
+    round_rect(TX - 6, BY - 6, TB + 12, BH + 12, 14, PANEL)
+    if kontur != nil {
+        byg_søjler()
+        let midt = BY + BH / 2
+        for x in range(0, søjler.len) {
+            let h = int(søjler[x] * (BH / 2 - 6) / kontur_max)
+            if h < 1 { h = 1 }
+            let farve = "#e23b2e"
+            let sx = TX + x
+            if x_til_t(sx) < markør { farve = "#ff9a1f" }
+            rect(sx, midt - h, 1, h * 2, farve)
+        }
+        # placerede lyde vist som skygger på bølgen
+        for i in range(0, lyde.len) {
+            let l = lyde[i]
+            let x0 = t_til_x(l["t"])
+            let x1 = t_til_x(l["t"] + l["dur"] / l["pitch"])
+            if x1 < TX or x0 > TX + TB { continue }
+            x0 = max(TX, x0)
+            x1 = min(TX + TB, x1)
+            rect(int(x0), BY, int(max(2, x1 - x0)), BH, SFX_FARVER[i % SFX_FARVER.len] + "28")
+        }
+        # klik = flyt markøren
+        if inde(TX, BY, TB, BH) {
+            if clicked() {
+                markør = max(0.0, min(sang_dur, x_til_t(m[0])))
+                if spiller != nil { afspil() }
+            }
+            # hjul = zoom omkring musen
+            let w = wheel()
+            if w != 0 {
+                let under = x_til_t(m[0])
+                if w > 0 { vis_len = max(2.0, vis_len * 0.8) } else { vis_len = min(max(2.0, sang_dur), vis_len * 1.25) }
+                vis_fra = max(0.0, min(max(0.0, sang_dur - vis_len), under - (m[0] - TX) * vis_len / TB))
+            }
+        }
+        # markøren og afspilningslinjen
+        let mx = t_til_x(markør)
+        if mx >= TX and mx <= TX + TB { rect(int(mx) - 1, BY - 4, 3, BH + 8, GUL) }
+        if spiller != nil {
+            let px = t_til_x(spil_fra + spil_tid)
+            if px >= TX and px <= TX + TB { rect(int(px), BY - 4, 2, BH + 8, CREME) }
+        }
+    } else {
+        text(TX + (TB - text_width("Ingen sang åbnet endnu", S)) / 2, BY + BH / 2 - 16, "Ingen sang åbnet endnu", DÆMP, S)
+    }
+
+    # tidslineal
+    if sang_dur > 0 {
+        let skridt = 1.0
+        if vis_len > 20 { skridt = 5.0 }
+        if vis_len > 60 { skridt = 10.0 }
+        if vis_len > 150 { skridt = 30.0 }
+        let s = int(vis_fra / skridt) * skridt
+        while s <= vis_fra + vis_len {
+            let x = t_til_x(s)
+            if x >= TX {
+                rect(int(x), BY + BH + 8, 1, 8, DÆMP)
+                text(int(x) + 3, BY + BH + 6, tid(s), DÆMP, 1)
+            }
+            s += skridt
+        }
+    }
+
+    # ── SFX-sporet ──
+    round_rect(TX - 6, LY - 6, TB + 12, LH + 12, 14, PANEL)
+    text(TX + 4, LY - 2, "SFX", "#ffffff30", 1)
+    let over_blok = -1
+    for i in range(0, lyde.len) {
+        let l = lyde[i]
+        let x0 = t_til_x(l["t"])
+        let x1 = t_til_x(l["t"] + l["dur"] / l["pitch"])
+        if x1 < TX or x0 > TX + TB { continue }
+        let bx = int(max(TX, x0))
+        let bb = int(max(6, min(TX + TB, x1) - bx))
+        let farve = SFX_FARVER[i % SFX_FARVER.len]
+        if i == valgt { round_rect(bx - 3, LY - 3, bb + 6, LH + 6, 10, CREME) }
+        round_rect(bx, LY, bb, LH, 8, farve)
+        let navn = l["navn"]
+        if text_width(navn, 1) < bb - 8 { text(bx + 6, LY + 6, navn, BUND, 1) }
+        if text_width(tid(l["t"]), 1) < bb - 8 { text(bx + 6, LY + 26, tid(l["t"]), "#00000099", 1) }
+        if m[0] >= bx and m[0] < bx + bb and m[1] >= LY and m[1] < LY + LH { over_blok = i }
+    }
+    # vælg og træk
+    if clicked() and inde(TX, LY, TB, LH) {
+        if over_blok >= 0 {
+            valgt = over_blok
+            træk = over_blok
+            træk_dx = x_til_t(m[0]) - lyde[over_blok]["t"]
+        } else {
+            valgt = -1
+            markør = max(0.0, min(sang_dur, x_til_t(m[0])))
+        }
+    }
+    if træk >= 0 {
+        if mouse_down() {
+            let lt = lyde[træk]
+            lt["t"] = max(0.0, min(sang_dur, x_til_t(m[0]) - træk_dx))
+        } else {
+            træk = -1
+            gem()
+        }
+    }
+
+    # ── LYDE-biblioteket ──
+    let PY = 500
+    round_rect(TX - 6, PY - 6, 560, H - PY - 10, 14, PANEL)
+    text(TX + 8, PY + 2, "LYDE", ORANGE, S)
+    text(TX + 90, PY + 10, "klik = læg ind ved markøren", DÆMP, 1)
+    let kol = 0
+    let række = 0
+    for lyd in bibliotek {
+        let bx = TX + 8 + kol * 270
+        let by = PY + 44 + række * 44
+        if by > H - 150 { break }
+        let farve = RØD
+        if lyd["egen"] { farve = BLÅ }
+        let navn = lyd["navn"]
+        while text_width(navn, S) > 250 and navn.len > 3 {
+            let k = ""
+            let n = 0
+            for c in navn {
+                if n < navn.len - 2 { k = k + c }
+                n += 1
+            }
+            navn = k + "."
+        }
+        if knap(bx, by, 260, 38, navn, false, farve) { tilføj(lyd) }
+        kol += 1
+        if kol == 2 {
+            kol = 0
+            række += 1
+        }
+    }
+    let ist = textbox("import", TX + 8, H - 92, 370, {"h": 36, "r": 10, "tom": "~/Downloads/egen-lyd.wav",
+        "bund": PANEL2, "kant": "#4fb4ff50", "fokus": BLÅ, "tekst": CREME, "dæmp": DÆMP})
+    if knap(TX + 386, H - 92, 152, 36, "IMPORTÉR", false, BLÅ) or submitted("import") { importer(ist) }
+
+    # ── den valgte lyd ──
+    let VX = 600
+    round_rect(VX - 6, PY - 6, W - VX - 14, 228, 14, PANEL)
+    if valgt >= 0 and valgt < lyde.len {
+        let l = lyde[valgt]
+        text(VX + 8, PY + 2, l["navn"], SFX_FARVER[valgt % SFX_FARVER.len], S)
+        text(VX + 8, PY + 40, "ved {tid(l["t"])} · {d1(l["dur"] / l["pitch"])} sek", DÆMP, 1)
+        let rx = VX + 8
+        let ry = PY + 70
+        # tid
+        text(rx, ry + 2, "TID", CREME, S)
+        if lille_knap(rx + 110, ry, "-") {
+            l["t"] = max(0.0, l["t"] - 0.1)
+            gem()
+        }
+        if lille_knap(rx + 156, ry, "+") {
+            l["t"] = min(sang_dur, l["t"] + 0.1)
+            gem()
+        }
+        text(rx + 206, ry + 10, "0.1 s", DÆMP, 1)
+        # volumen
+        text(rx, ry + 46, "VOLUMEN", CREME, S)
+        if lille_knap(rx + 150, ry + 44, "-") {
+            l["vol"] = max(0.0, l["vol"] - 0.1)
+            gem()
+        }
+        if lille_knap(rx + 196, ry + 44, "+") {
+            l["vol"] = min(4.0, l["vol"] + 0.1)
+            gem()
+        }
+        text(rx + 246, ry + 46, d1(l["vol"]), GUL, S)
+        # pitch
+        text(rx, ry + 90, "PITCH", CREME, S)
+        if lille_knap(rx + 150, ry + 88, "-") {
+            l["pitch"] = max(0.5, l["pitch"] - 0.05)
+            gem()
+        }
+        if lille_knap(rx + 196, ry + 88, "+") {
+            l["pitch"] = min(2.0, l["pitch"] + 0.05)
+            gem()
+        }
+        text(rx + 246, ry + 90, "{int(l["pitch"] * 100 + 0.5)}%", GUL, S)
+        # bas
+        let r2 = VX + 420
+        text(r2, ry + 2, "BAS", CREME, S)
+        if lille_knap(r2 + 90, ry, "-") {
+            l["bas"] = max(0, l["bas"] - 2)
+            gem()
+        }
+        if lille_knap(r2 + 136, ry, "+") {
+            l["bas"] = min(20, l["bas"] + 2)
+            gem()
+        }
+        text(r2 + 186, ry + 2, "+{l["bas"]} dB", GUL, S)
+        if knap(r2, ry + 44, 160, 36, "EKKO", l["ekko"], ORANGE) {
+            l["ekko"] = not l["ekko"]
+            gem()
+        }
+        if knap(r2 + 170, ry + 44, 160, 36, "FADE", l["fade"], ORANGE) {
+            l["fade"] = not l["fade"]
+            gem()
+        }
+        if knap(r2, ry + 88, 330, 36, "SLET  (Delete)", false, RØD) { slet_valgt() }
+    } else {
+        text(VX + 8, PY + 2, "INGEN LYD VALGT", DÆMP, S)
+        text(VX + 8, PY + 44, "Klik på en lyd på SFX-sporet for at justere den.", DÆMP, 1)
+        text(VX + 8, PY + 64, "Træk den til siden for at flytte den.", DÆMP, 1)
+    }
+
+    # ── afspil og eksport ──
+    let AY = PY + 236
+    round_rect(VX - 6, AY, W - VX - 14, H - AY - 10, 14, PANEL)
+    let spiller_nu = spiller != nil
+    let tekst_spil = "AFSPIL"
+    if spiller_nu { tekst_spil = "STOP" }
+    if knap(VX + 8, AY + 14, 220, 46, tekst_spil, spiller_nu, GRØN) {
+        if spiller_nu { stop() } else { afspil() }
+    }
+    text(VX + 244, AY + 24, "markør {tid(markør)}", GUL, S)
+    text(VX + 8, AY + 76, "EKSPORT", CREME, S)
+    if knap(VX + 140, AY + 70, 90, 40, "MP3", format == "mp3", ORANGE) { format = "mp3" }
+    if knap(VX + 238, AY + 70, 90, 40, "WAV", format == "wav", ORANGE) { format = "wav" }
+    if knap(VX + 336, AY + 70, 90, 40, "FLAC", format == "flac", ORANGE) { format = "flac" }
+    if knap(VX + 440, AY + 70, 330, 40, "EKSPORTÉR", false, RØD) { eksporter() }
+    # meldingslinjen
+    let mt = melding
+    while text_width(mt, 1) > W - VX - 40 and mt.len > 4 {
+        let k = ""
+        let n = 0
+        for c in mt {
+            if n < mt.len - 4 { k = k + c }
+            n += 1
+        }
+        mt = k + "."
+    }
+    text(VX + 8, AY + 122, mt, melding_farve, 1)
+
+    if skud != "" {
+        skud_n += 1
+        # demo: læg et par lyde ind og eksportér, så hele kæden bliver prøvet
+        if env("SFX_DEMO", "") != "" and skud_n == 3 and sang != "" {
+            markør = 2.0
+            tilføj(bibliotek[0])
+            markør = 5.0
+            tilføj(bibliotek[2])
+            let b = lyde[1]
+            b["pitch"] = 0.9
+            b["bas"] = 6
+            b["ekko"] = true
+            b["fade"] = true
+            markør = 12.0
+            tilføj(bibliotek[3])
+            valgt = 1
+        }
+        if env("SFX_DEMO", "") != "" and skud_n == 5 { eksporter() }
+        if skud_n == int(env("SFX_N", "20")) {
+            screenshot(skud)
+            break
+        }
+    }
+}
+stop()

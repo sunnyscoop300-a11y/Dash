@@ -1,0 +1,72 @@
+#!/usr/bin/env dsh
+# tjek-sfx.Dash — tjekker SFX Studio for dig, så du ikke selv skal lytte efter
+#
+#   dsh eksempler/tjek-sfx.Dash
+#
+# Tager den nyeste "(SFX).mp3" i ~/sfx-studio/arbejde/, finder originalen,
+# og sammenligner dem kvart sekund for kvart sekund. Hvor SFX-filen er
+# højere end originalen, har studiet lagt en lydeffekt ind.
+
+let home = env("HOME", ".")
+let T = "/tmp/sfx-tjek"
+mkdir -p $T
+
+echo ""
+echo "🔎 TJEK SFX STUDIO"
+echo "────────────────────────────────────────"
+
+# 1. den nyeste eksport
+let sfx = $(find $home/sfx-studio/arbejde -name '*(SFX)*' -printf '%T@ %p\n' 2> /dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+if sfx == "" {
+    echo "✘ Ingen eksport fundet i ~/sfx-studio/arbejde/"
+    echo "  Sæt en lyd ind i SFX Studio og tryk EKSPORT først."
+    exit 1
+}
+echo "🎛️  Eksport:  {sfx}"
+
+# 2. originalen (samme navn uden " (SFX)")
+let navn = $(basename $sfx | sed 's/ (SFX)//')
+let orig = $(find $home/sfx-studio/original -name $navn 2> /dev/null | head -1)
+if orig == "" {
+    echo "✘ Kunne ikke finde originalen: {navn}"
+    exit 1
+}
+echo "🎵 Original: {orig}"
+echo ""
+echo "⏳ Sammenligner (tager et øjeblik) …"
+
+# 3. lydstyrke for hvert kvarte sekund i begge filer
+ffmpeg -v error -i $orig -af 'aresample=44100,aformat=channel_layouts=mono,asetnsamples=n=11025,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-' -f null - | grep RMS | cut -d= -f2 > $T/orig.txt
+ffmpeg -v error -i $sfx -af 'aresample=44100,aformat=channel_layouts=mono,asetnsamples=n=11025,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-' -f null - | grep RMS | cut -d= -f2 > $T/sfx.txt
+
+# 4. lille sammenligner (skrives hver gang, så den altid er frisk)
+rm -f $T/sammenlign.py
+append("{T}/sammenlign.py", "import sys\n")
+append("{T}/sammenlign.py", "def v(x):\n    try: return max(float(x), -120.0)\n    except: return -120.0\n")
+append("{T}/sammenlign.py", "a = [v(x) for x in open(sys.argv[1]).read().split()]\n")
+append("{T}/sammenlign.py", "b = [v(x) for x in open(sys.argv[2]).read().split()]\n")
+append("{T}/sammenlign.py", "fund = 0\nsidst = -9\n")
+append("{T}/sammenlign.py", "for i in range(min(len(a), len(b))):\n")
+append("{T}/sammenlign.py", "    d = b[i] - a[i]\n")
+append("{T}/sammenlign.py", "    if d > 1.0:\n")
+append("{T}/sammenlign.py", "        if i - sidst > 2:\n")
+append("{T}/sammenlign.py", "            s = i * 0.25\n")
+append("{T}/sammenlign.py", "            print('  ✔ lydeffekt ved %d:%05.2f  (+%.1f dB)' % (int(s // 60), s % 60, d))\n")
+append("{T}/sammenlign.py", "            fund += 1\n")
+append("{T}/sammenlign.py", "        sidst = i\n")
+append("{T}/sammenlign.py", "la = len(a) * 0.25\nlb = len(b) * 0.25\n")
+append("{T}/sammenlign.py", "print('')\nprint('  Længde: original %.1f s, SFX %.1f s' % (la, lb))\n")
+append("{T}/sammenlign.py", "print('FUND=%d' % fund)\n")
+
+let svar = $(python3 $T/sammenlign.py $T/orig.txt $T/sfx.txt)
+echo ""
+echo "{svar}"
+echo ""
+
+let antal = $(echo $svar | grep -o 'FUND=[0-9]*' | cut -d= -f2)
+if antal == "0" {
+    echo "✘ Jeg kan ikke høre nogen lydeffekter i eksporten."
+    echo "  Den er (næsten) magen til originalen — send mig det her."
+} else {
+    echo "🎉 SFX Studio virker! Den har lagt {antal} lydeffekt(er) ind."
+}
