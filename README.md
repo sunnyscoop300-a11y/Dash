@@ -1,5 +1,7 @@
 # ⚡ Dash
 
+<p align="center"><img src="docs/tia-gave.gif" alt="Dash 0.18 «Tia» — god jul!" width="640"></p>
+
 Et script-sprog med superfart — inspireret af Dash Parr. Filerne hedder
 `.Dash`, fortolkeren hedder `dsh`. Skrevet i Hare.
 
