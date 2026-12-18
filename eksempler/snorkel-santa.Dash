@@ -1,0 +1,473 @@
+#!/usr/bin/env violet-run
+# snorkel-santa.Dash — SNORKEL SANTA 🎅🤿 en lille julegave i Dash (JJGui)
+# bob-navn: SNORKEL SANTA
+# bob-kategori: spil
+# bob-farve: #e8323c
+# bob-om: Gaverne er faldet gennem isen! Julemanden dykker med snorkel og samler dem op, før juleaften er slut. Svøm op til hullerne i isen for luft, og pas på vandmænd, gedden og istapper.
+#
+#   dsh eksempler/snorkel-santa.Dash
+#
+# Piletaster / WASD svømmer · op til et hul i isen = luft · P pause · M lyd
+# Enter start · Esc luk. På mobil: hold fingeren, så svømmer han derhen.
+# Grafikken er tegnet af Veruca. Rekorden gemmes i ~/.snorkel-santa.
+
+let W = 1152
+let H = 648
+window("SNORKEL SANTA", W, H)
+
+let mappe = script.dir
+let KUNST = ""
+for d in ["{mappe}/snorkel-santa", "snorkel-santa", "eksempler/snorkel-santa", "{env("HOME", ".")}/Dash/eksempler/snorkel-santa", "{env("HOME", ".")}/.local/share/snorkel-santa"] {
+    if KUNST == "" and exists("{d}/baggrund.png") { KUNST = d }
+}
+if KUNST == "" { fail "SNORKEL SANTA: kan ikke finde mappen snorkel-santa/ med grafikken" }
+
+let B_BG = image("{KUNST}/baggrund.png")
+let B_LOGO = image("{KUNST}/logo.png")
+let SANTA = []
+let SANTA_V = []
+let i0 = 0
+while exists("{KUNST}/santa-{i0}.png") {
+    SANTA.push(image("{KUNST}/santa-{i0}.png"))
+    SANTA_V.push(image("{KUNST}/santa-v-{i0}.png"))
+    i0 += 1
+}
+window_icon("{KUNST}/gave-roed.png")
+let B_ROED = image("{KUNST}/gave-roed.png")
+let B_BLAA = image("{KUNST}/gave-blaa.png")
+let B_GULD = image("{KUNST}/gave-guld.png")
+let B_VANDMAND = image("{KUNST}/vandmand.png")
+let B_GEDDE = image("{KUNST}/gedde.png")
+let B_GEDDE_V = image("{KUNST}/gedde-v.png")
+let B_ISTAP = image("{KUNST}/istap.png")
+
+# ── lyd ──
+let s_gave = sound("sine", 880, 1320, 0.12, 0.4)
+let s_guld = sound("triangle", 660, 1980, 0.4, 0.5)
+let s_luft = sound("noise", 900, 300, 0.25, 0.25)
+let s_av = sound("square", 300, 90, 0.3, 0.4)
+let s_is = sound("noise", 400, 80, 0.3, 0.35)
+let s_slut = sound("triangle", 880, 220, 0.8, 0.5)
+let lyd = true
+fn spil(nr) {
+    if lyd { play(nr) }
+}
+
+let GEM = env("HOME", "") + "/.snorkel-santa"
+let rekord = 0
+if exists(GEM) {
+    let r = read(GEM).trim()
+    if r != "" { rekord = int(r) }
+}
+
+# ── søen ──
+let IS_Y = 96            # underkanten af isen
+let BUND = 600           # søbunden
+let HULLER = [193, 577, 958]
+let HUL_B = 70           # halv bredde af et hul
+let SPILLETID = 120.0
+
+# ── tilstand ──
+let tilstand = "start"   # start · spil · slut
+let t = 0.0
+let pause = false
+let sx = 300.0
+let sy = 300.0
+let svx = 0.0
+let svy = 0.0
+let højre = true
+let luft = 100.0
+let hjerter = 3
+let av_t = 0.0
+let score = 0
+let gaver_fanget = 0
+let tid = SPILLETID
+let gaver = []
+let vandmænd = []
+let gedder = []
+let istapper = []
+let bobler = []
+let pops = []
+let gave_t = 1.0
+let vm_t = 6.0
+let gd_t = 10.0
+let is_t = 8.0
+let ny_rekord = false
+
+fn pop(x, y, tekst, farve) {
+    pops.push({"x": x, "y": y, "t": 1.0, "tekst": tekst, "farve": farve})
+}
+
+fn nyt_spil() {
+    sx = 300.0
+    sy = 300.0
+    svx = 0.0
+    svy = 0.0
+    luft = 100.0
+    hjerter = 3
+    av_t = 0.0
+    score = 0
+    gaver_fanget = 0
+    tid = SPILLETID
+    gaver = []
+    vandmænd = []
+    gedder = []
+    istapper = []
+    pops = []
+    gave_t = 0.5
+    vm_t = 6.0
+    gd_t = 12.0
+    is_t = 8.0
+    ny_rekord = false
+    tilstand = "spil"
+}
+
+fn slut() {
+    tilstand = "slut"
+    spil(s_slut)
+    if score > rekord {
+        rekord = score
+        ny_rekord = true
+        write(GEM, "{rekord}\n")
+    }
+}
+
+# hvor svært det er: 0 i starten → 1 til sidst
+fn sværhed() {
+    return min(1.0, (SPILLETID - tid) / SPILLETID)
+}
+
+fn i_hul(x) {
+    for h in HULLER {
+        if abs(x - h) < HUL_B - 10 { return true }
+    }
+    return false
+}
+
+fn såret(tekst) {
+    if av_t > 0 { return nil }
+    hjerter -= 1
+    av_t = 1.5
+    spil(s_av)
+    pop(sx - 20, sy - 70, tekst, "#ff6a7a")
+    if hjerter <= 0 { slut() }
+}
+
+fn ramt(x, y, b, h, margen) {
+    # julemandens krop er ca. 70 x 60 omkring (sx, sy)
+    return sx + 30 > x + margen and sx - 30 < x + b - margen and sy + 26 > y + margen and sy - 30 < y + h - margen
+}
+
+fn ny_gave() {
+    let hul = HULLER[random(0, 2)]
+    let k = random(0, 100)
+    let ty = "roed"
+    if k < 45 { ty = "blaa" }
+    if k < 10 + int(sværhed() * 6) { ty = "guld" }
+    gaver.push({"x": hul + random(-30, 30) + 0.0, "y": IS_Y - 20.0, "vy": random(40, 70) + 0.0, "ty": ty, "bund_t": 0.0, "fase": random(0, 100) / 10.0})
+}
+
+fn opdater(dt) {
+    tid -= dt
+    if tid <= 0 {
+        tid = 0.0
+        slut()
+        return nil
+    }
+    av_t = max(0.0, av_t - dt)
+
+    # svømning: piletaster, eller hold fingeren/musen, så svømmer han derhen
+    let ax = 0.0
+    let ay = 0.0
+    if key("left") or key("a") { ax = -1.0 }
+    if key("right") or key("d") { ax = 1.0 }
+    if key("up") or key("w") { ay = -1.0 }
+    if key("down") or key("s") { ay = 1.0 }
+    if mouse_down() {
+        let m = mouse()
+        let dx = m[0] - sx
+        let dy = m[1] - sy
+        if abs(dx) > 12 { ax = dx / max(abs(dx), abs(dy)) }
+        if abs(dy) > 12 { ay = dy / max(abs(dx), abs(dy)) }
+    }
+    svx = svx + ax * 900 * dt
+    svy = svy + ay * 900 * dt
+    # vandet bremser, og han flyder langsomt opad
+    svx = svx * (1 - min(1.0, 3.2 * dt))
+    svy = svy * (1 - min(1.0, 3.2 * dt)) - 30 * dt
+    sx = sx + svx * dt
+    sy = sy + svy * dt
+    if svx > 20 { højre = true }
+    if svx < -20 { højre = false }
+    sx = max(40.0, min(W - 40.0, sx))
+    sy = min(BUND - 30.0, sy)
+
+    # isen: kun i hullerne kan han stikke hovedet op og få luft
+    let loft = IS_Y + 30.0
+    if i_hul(sx) { loft = 40.0 }
+    if sy < loft {
+        sy = loft
+        if svy < 0 { svy = 0.0 }
+    }
+    if sy < IS_Y + 4 and i_hul(sx) {
+        if luft < 99 and int(t * 6) % 3 == 0 { spil(s_luft) }
+        luft = min(100.0, luft + 70 * dt)
+    } else {
+        luft = luft - (6.5 + sværhed() * 3) * dt
+        if luft <= 0 {
+            luft = 45.0
+            av_t = 0.0
+            såret("LUFT!")
+        }
+    }
+    if tilstand != "spil" { return nil }
+    if random(0, 12) == 0 {
+        let bx = sx - 34
+        if not højre { bx = sx + 34 }
+        bobler.push([bx, sy - 30, random(2, 5) + 0.0])
+    }
+
+    # gaver drysser ned gennem hullerne
+    gave_t -= dt
+    if gave_t <= 0 {
+        ny_gave()
+        gave_t = 1.6 - sværhed() * 0.8
+    }
+    let ng = []
+    for g in gaver {
+        let fanget = false
+        if g.y < BUND - 40 {
+            g.y += g.vy * dt
+            g.x += sin(t * 2 + g.fase) * 20 * dt
+        } else {
+            g.bund_t += dt
+        }
+        if ramt(g.x - 22, g.y - 22, 44, 44, 0) {
+            fanget = true
+            gaver_fanget += 1
+            if g.ty == "guld" {
+                score += 500
+                spil(s_guld)
+                pop(g.x - 40, g.y - 30, "+500 GULDGAVE!", "#ffd84a")
+            } else {
+                score += 100
+                spil(s_gave)
+                pop(g.x - 20, g.y - 30, "+100", "#ffffff")
+            }
+        }
+        if not fanget and g.bund_t < 6 { ng.push(g) }
+    }
+    gaver = ng
+
+    # vandmænd svæver op og ned
+    vm_t -= dt
+    if vm_t <= 0 {
+        let fra_v = random(0, 1) == 0
+        let x = -60.0
+        let v = random(25, 50) + 0.0
+        if not fra_v {
+            x = W + 10.0
+            v = -v
+        }
+        vandmænd.push({"x": x, "y": random(200, 520) + 0.0, "v": v, "fase": random(0, 100) / 10.0})
+        vm_t = 7.0 - sværhed() * 3.5
+    }
+    let nv = []
+    for v in vandmænd {
+        v.x += v.v * dt
+        let y = v.y + sin(t * 1.4 + v.fase) * 50
+        if ramt(v.x, y, 51, 70, 6) { såret("AV! VANDMAND!") }
+        if v.x > -120 and v.x < W + 120 { nv.push(v) }
+    }
+    vandmænd = nv
+
+    # gedden kommer drønende
+    gd_t -= dt
+    if gd_t <= 0 {
+        let fra_v = random(0, 1) == 0
+        let x = W + 20.0
+        let v = -(random(160, 230) + sværhed() * 120)
+        if fra_v {
+            x = -120.0
+            v = -v
+        }
+        gedder.push({"x": x, "y": random(170, 560) + 0.0, "v": v})
+        gd_t = 11.0 - sværhed() * 5
+    }
+    let ngd = []
+    for g in gedder {
+        g.x += g.v * dt
+        # den drejer lidt efter julemanden
+        if sy > g.y + 27 { g.y += 25 * dt } else { g.y -= 25 * dt }
+        if ramt(g.x, g.y, 97, 54, 10) { såret("AV! GEDDEN BED!") }
+        if g.x > -200 and g.x < W + 200 { ngd.push(g) }
+    }
+    gedder = ngd
+
+    # istapper ryster og falder (aldrig fra hullerne)
+    is_t -= dt
+    if is_t <= 0 {
+        let x = random(60, W - 60) + 0.0
+        if not i_hul(x) and not i_hul(x + 40) { istapper.push({"x": x, "y": IS_Y - 50.0, "vy": 0.0, "ryst": 0.9}) }
+        is_t = 6.0 - sværhed() * 3
+    }
+    let ni = []
+    for s in istapper {
+        if s.ryst > 0 {
+            s.ryst -= dt
+            if s.ryst <= 0 { spil(s_is) }
+        } else {
+            s.vy += 500 * dt
+            s.y += s.vy * dt
+            if ramt(s.x, s.y, 42, 80, 8) { såret("AV! ISTAP!") }
+        }
+        if s.y < BUND { ni.push(s) }
+    }
+    istapper = ni
+}
+
+# ── tegning ──
+fn midt(y, tekst, farve, s) {
+    text((W - text_width(tekst, s)) / 2, y, tekst, farve, s)
+}
+
+fn boks(y, h) {
+    round_rect(W / 2 - 320, y, 640, h, 18, "#0a2540e0")
+    outline(W / 2 - 320, y, 640, h, "#9fe8ff")
+}
+
+fn tegn_santa(x, y) {
+    if SANTA.len == 0 { return nil }
+    let fl = SANTA
+    if not højre { fl = SANTA_V }
+    let fart = abs(svx) + abs(svy)
+    let b = fl[int(t * (6 + fart / 40)) % fl.len]
+    let s = image_size(b)
+    if av_t > 0 and int(t * 16) % 2 == 0 { return nil }
+    draw(b, x - s[0] / 2, y - s[1] / 2 + sin(t * 3) * 2)
+}
+
+fn tegn_alt() {
+    draw(B_BG, 0, 0)
+    # måneskin, der flimrer i hullerne
+    for h in HULLER {
+        let a = int(18 + sin(t * 2 + h) * 8)
+        circle(h, IS_Y + 40, 60, "#bfefff{a}")
+    }
+    for b in bobler { circle(b[0], b[1], b[2], "#d8f6ffa0") }
+    for g in gaver {
+        let bil = B_ROED
+        if g.ty == "blaa" { bil = B_BLAA }
+        if g.ty == "guld" { bil = B_GULD }
+        # på bunden blinker den, før den forsvinder
+        if g.bund_t < 4 or int(t * 8) % 2 == 0 {
+            let s = image_size(bil)
+            draw(bil, g.x - s[0] / 2, g.y - s[1] / 2)
+        }
+    }
+    for v in vandmænd { draw(B_VANDMAND, v.x, v.y + sin(t * 1.4 + v.fase) * 50) }
+    for g in gedder {
+        if g.v < 0 { draw(B_GEDDE, g.x, g.y) } else { draw(B_GEDDE_V, g.x, g.y) }
+    }
+    for s in istapper {
+        let r = 0
+        if s.ryst > 0 { r = int(sin(t * 60) * 3) }
+        draw(B_ISTAP, s.x + r, s.y)
+    }
+    if tilstand == "spil" { tegn_santa(sx, sy) }
+    for p in pops { text(p.x, p.y, p.tekst, p.farve, 2) }
+
+    # HUD: luft, hjerter, gaver, tid
+    if tilstand == "spil" {
+        round_rect(14, 600, 1124, 40, 12, "#0a2540c8")
+        text(28, 612, "LUFT", "#bfefff", 2)
+        rect(110, 610, 300, 20, "#103050")
+        let lf = "#5fd8ff"
+        if luft < 30 { lf = "#ff6a7a" }
+        rect(110, 610, int(300 * luft / 100), 20, lf)
+        outline(110, 610, 300, 20, "#ffffff")
+        let k = 0
+        while k < 3 {
+            let f = "#ff4f6a"
+            if k >= hjerter { f = "#40304a" }
+            circle(450 + k * 34, 616, 8, f)
+            circle(464 + k * 34, 616, 8, f)
+            polygon([[442 + k * 34, 619], [472 + k * 34, 619], [457 + k * 34, 634]], f)
+            k += 1
+        }
+        text(570, 612, "GAVER {gaver_fanget}", "#ffd84a", 2)
+        text(780, 612, "SCORE {score}", "#ffffff", 2)
+        let mm = int(tid / 60)
+        let ss = int(tid) - mm * 60
+        let s0 = ""
+        if ss < 10 { s0 = "0" }
+        text(1010, 612, "{mm}:{s0}{ss}", "#bfefff", 2)
+        if luft < 30 and int(t * 4) % 2 == 0 { midt(120, "SVØM OP TIL ET HUL I ISEN!", "#ff6a7a", 2) }
+    }
+}
+
+# skærmbillede til test:  SS_SKUD=billede.png SS_TILSTAND=spil dsh snorkel-santa.Dash
+let skud = env("SS_SKUD", "")
+let skud_n = 0
+if env("SS_TILSTAND", "") == "spil" { nyt_spil() }
+
+while frame() {
+    let dt = min(delta(), 0.033)
+    if key("esc") { break }
+    if pressed("m") { lyd = not lyd }
+    if tilstand == "spil" and pressed("p") { pause = not pause }
+    t += dt
+    if tilstand == "spil" and not pause {
+        opdater(dt)
+    } else if tilstand != "spil" {
+        if pressed("enter") or pressed("space") or clicked() { nyt_spil() }
+    }
+    let nb = []
+    for b in bobler {
+        b[1] -= 60 * dt
+        if b[1] > IS_Y { nb.push(b) }
+    }
+    bobler = nb
+    let np = []
+    for p in pops {
+        p.y -= 40 * dt
+        p.t -= dt
+        if p.t > 0 { np.push(p) }
+    }
+    pops = np
+
+    tegn_alt()
+    if tilstand == "start" {
+        let ls = image_size(B_LOGO)
+        draw(B_LOGO, W / 2 - ls[0] / 2, 50 + sin(t * 2) * 6)
+        # julemanden svømmer frem og tilbage under logoet
+        let px = W / 2 + sin(t * 0.7) * 300
+        højre = cos(t * 0.7) > 0
+        svx = 60.0
+        tegn_santa(px, 420)
+        boks(480, 90)
+        midt(492, "Gaverne er faldet gennem isen! Saml dem før juleaften er slut.", "#ffffff", 1)
+        midt(514, "Piletaster svømmer · op til et hul i isen = luft", "#bfefff", 1)
+        midt(536, "Pas på vandmænd, gedden og istapper · guldgaver giver +500", "#ffd84a", 1)
+        if int(t * 2) % 2 == 0 { midt(585, "TRYK ENTER", "#7dff7a", 3) }
+        let rk = "REKORD {rekord}"
+        text(W - text_width(rk, 1) - 20, 16, rk, "#ffd84a", 1)
+    } else if tilstand == "slut" {
+        boks(200, 240)
+        if hjerter <= 0 { midt(226, "JULEMANDEN MÅ HVILE", "#ff6a7a", 3) } else { midt(226, "JULEAFTEN ER REDDET!", "#7dff7a", 3) }
+        midt(286, "{gaver_fanget} gaver fundet", "#ffffff", 2)
+        midt(326, "Score {score}", "#ffd84a", 3)
+        if ny_rekord { midt(380, "NY REKORD!", "#7dff7a", 2) } else { midt(380, "Rekord {rekord}", "#ffd84a", 2) }
+        midt(414, "ENTER for at dykke igen", "#bfefff", 1)
+    } else if pause {
+        boks(270, 90)
+        midt(300, "PAUSE", "#ffffff", 3)
+    }
+    if skud != "" {
+        skud_n += 1
+        if skud_n == int(env("SS_N", "60")) {
+            screenshot(skud)
+            break
+        }
+    }
+}
