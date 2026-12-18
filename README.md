@@ -530,8 +530,32 @@ skalerer dem til `w`×`h`. Det er sådan **KATCHA** (`eksempler/katcha.Dash`),
 PS1-emulatoren i ren Dash, viser skærmen.
 
 ## Nyt i 0.18 «Tia» 🎁
-…(hele Tia-afsnittet)…
-- Nye programmer: **Snorkel Santa** 🎅🤿 …
+
+Tia kommer med julegaver — og den største er, at dine kommandoer nu kan løbe
+om kap:
+
+```dash
+race {
+    curl -s https://spejl1.dk/fil.iso -o fil.iso
+} or {
+    curl -s https://spejl2.dk/fil.iso -o fil.iso
+}
+print("spejl nummer {vinder()} vandt")
+```
+
+`race { … } or { … }` lader alle grene løbe på én gang. Den første, der kommer
+i mål uden fejl, vinder — de andre bliver stoppet midt i løbet. `vinder()`
+giver nummeret på vinderen. Se `eksempler/race.Dash`.
+
+Også nyt i Tia:
+
+- `dsh watch fil.Dash` kører dit script igen, hver gang du gemmer 👀
+- En linje, der starter med `+`, `-`, `*`, `/`, `and` eller `or`, fortsætter
+  linjen ovenover — så lange udtryk kan deles over flere linjer
+- Violet: `x.id` på et map inde i en liste giver ikke længere nil
+- `VIPER_SCALE` kan nu være et kommatal, fx `VIPER_SCALE=1.5`
+- `tools/violet-tjek.Dash` tjekker dsh og alle dine apps for kendte Violet-fejl
+- Nye programmer: **Snorkel Santa** 🎅🤿 (julegaven til alle, der bruger Dash)
   og **SFX Studio** 🎛️ — læg cartoon-lydeffekter ind i dine Suno-sange
 
 ## Nyt i 0.17 «Lulu» 🌊
