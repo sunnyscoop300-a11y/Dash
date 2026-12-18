@@ -528,6 +528,12 @@ I JJGui tegner `blit(buf, adr, række_bytes, bredde, højde, format, x, y [, w, 
 pixels direkte fra en buffer — format 15 (PS1-VRAM), 24 (RGB) eller 32 — og
 skalerer dem til `w`×`h`. Det er sådan **KATCHA** (`eksempler/katcha.Dash`),
 PS1-emulatoren i ren Dash, viser skærmen.
+
+## Nyt i 0.18 «Tia» 🎁
+…(hele Tia-afsnittet)…
+- Nye programmer: **Snorkel Santa** 🎅🤿 …
+  og **SFX Studio** 🎛️ — læg cartoon-lydeffekter ind i dine Suno-sange
+
 ## Nyt i 0.17 «Lulu» 🌊
 
 Lulu er den lille vampyrpige i Farming Life in Another World — og i Dash løber
