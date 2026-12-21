@@ -1,0 +1,40 @@
+#!/usr/bin/env dsh
+# kraefter.Dash — Dash' kræfter ⚡ freeze, thaw, boost og friction (0.19 «Ronana»)
+# bob-navn: DASH' KRÆFTER
+# bob-kategori: program
+# bob-farve: #e8a33a
+# bob-om: Prøv de nye kræfter i Dash 0.19: sæt jobs på pause, giv ét forrang og sæt grænser for hukommelse og tid.
+#
+#   dsh eksempler/kraefter.Dash
+
+print("⚡ Dash' kræfter\n")
+
+# to jobs i baggrunden
+let a = &(sleep 3)
+let b = &(sleep 3)
+
+# freeze / thaw
+freeze(a)
+print("❄  job a er frosset — kører det? {running(a)} (en frossen proces tæller stadig som kørende)")
+sleep(1)
+thaw(a)
+print("🔥 job a er tøet op igen")
+
+# boost: b får forrang, a sættes ned i fart
+boost(b)
+print("⚡ boost(b): de andre jobs er sat ned i fart")
+
+# friction: et job må højst bruge 200 MB og 5 sekunders CPU-tid
+let c = &(sleep 3)
+friction(c, "mem", "200mb")
+friction(c, "tid", 5)
+print("🧱 friction: job c må højst bruge 200 MB og 5 sek. CPU")
+
+# friction på dsh selv: hele scriptet (og det, det starter bagefter) må højst bruge 4 GB
+friction("mem", "4gb")
+print("🧱 friction: dsh selv må højst bruge 4 GB")
+
+wait(a)
+wait(b)
+wait(c)
+print("\n✔ alle jobs er færdige")

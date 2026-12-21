@@ -1,0 +1,43 @@
+#!/usr/bin/env dsh
+# afterimage.Dash — efterbilleder 👻 gem tidligere tilstande og fortryd (0.19 «Ronana»)
+# bob-navn: AFTERIMAGE
+# bob-kategori: program
+# bob-farve: #e8a33a
+# bob-om: Prøv efterbillederne i Dash 0.19: gem tidligere værdier af en variabel og fortryd tilbage til dem.
+#
+#   dsh eksempler/afterimage.Dash
+
+print("👻 afterimage\n")
+
+# en værdi, der ændrer sig — hvert billede gemmes før ændringen
+let cover = "veruca-1.png"
+afterimage("cover", cover)
+cover = "veruca-2.png"
+afterimage("cover", cover)
+cover = "veruca-3.png"
+print("nu:            {cover}")
+print("ét tilbage:    {past("cover", 1)}")
+print("to tilbage:    {past("cover", 2)}")
+print("alle billeder: {afterimages("cover")}")
+
+# fortryd
+cover = rewind("cover")
+print("fortryd →      {cover}")
+cover = rewind("cover")
+print("fortryd →      {cover}")
+print("ikke flere:    {rewind("cover")}")
+
+# lister kopieres helt, så et billede ikke ændrer sig bagefter
+let sange = ["01 BLA BLA BLA", "02 LOWKEN"]
+afterimage("sange", sange)
+sange.push("03 MANGA")
+print("\nsange nu:      {sange}")
+print("billedet:      {past("sange")}")
+
+# kun de sidste 3 huskes
+let i = 1
+while i <= 5 {
+    afterimage("tal", i, 3)
+    i += 1
+}
+print("de sidste 3:   {afterimages("tal")}")

@@ -1,0 +1,33 @@
+#!/usr/bin/env dsh
+# clone.Dash — kloner ⚡⚡⚡ kør den samme fn i flere processer på én gang (0.19 «Ronana»)
+# bob-navn: CLONE
+# bob-kategori: program
+# bob-farve: #e8a33a
+# bob-om: Prøv kloner i Dash 0.19: kør den samme fn parallelt og få alle svarene tilbage som en liste.
+#
+#   dsh eksempler/clone.Dash
+#
+# clone() virker i dsh. I Violet (dsh build) kommer den senere.
+
+fn kvadrat(i) {
+    return i * i
+}
+
+fn langsom(navn) {
+    sleep(1)
+    return "{navn} er færdig"
+}
+
+fn info(i) {
+    return {"klon": i, "liste": [i, i * 10], "lige": i % 2 == 0}
+}
+
+print("⚡ clone\n")
+print("kvadrater:  {clone(6, kvadrat)}")
+
+let t0 = now()
+let svar = clone(["OLGAR", "SHISUA", "LASY BABA", "NO AGIN BAINA"], langsom)
+let tid = now() - t0
+print("4 × 1 sek.: {svar}")
+print("tog:        {round(tid * 10) / 10.0} sek. (ikke 4, for de kørte samtidig)")
+print("maps:       {clone(3, info)}")

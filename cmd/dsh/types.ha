@@ -353,10 +353,13 @@ fn tcall(c: *e_call) ty = {
 	case "bytes", "rd8", "rd16", "rd32", "bytes_len", "read_bytes", "read_into",
 		"u32", "s32", "s16", "s8" => return t(T_INT);
 	case "wr8", "wr16", "wr32", "copy_bytes", "fill_bytes", "free_bytes", "write_bytes" => return t(T_NIL);
-	case "print", "write", "append", "sleep", "progress", "parr.ln", "parr.err", "parr.tabel" => return t(T_NIL);
+	case "print", "write", "append", "sleep", "progress", "parr.ln", "parr.err", "parr.tabel",
+		"freeze", "thaw", "boost", "friction" => return t(T_NIL);
 	case "range" => return tlist(T_INT);
 	case "glob" => return tlist(T_STR);
 	case "which", "input" => return t(T_STR | T_NIL);
+	case "afterimage" => return if (len(at) > 1) at[1] else ANY;
+	case "afterimages", "clone" => return tlist(T_ANY);
 	case "env" =>
 		return t(T_STR | (if (len(at) > 1) at[1].b else T_NIL));
 	case "round" =>

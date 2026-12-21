@@ -4,9 +4,9 @@ use io;
 use os;
 use strings;
 
-def VERSION: str = "0.18.0-hare";
+def VERSION: str = "0.19.0-hare";
 // hver version får et navn fra Farming Life in Another World
-def KODENAVN: str = "Tia";
+def KODENAVN: str = "Ronana";
 
 let script_name = "dsh";
 let script_src: []u8 = [];

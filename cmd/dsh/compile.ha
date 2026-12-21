@@ -194,7 +194,7 @@ fn gvar(name: str, line: int) gx = {
 				fns[cfn].name, name)!);
 		};
 		if (binds[b].t.b == T_FN && find_fn(name) is size) {
-			cerr(line, fmt::asprintf("'{}' bruges som værdi — Violet kan kun kalde fn'er (og bruge dem i .map/.filter)", name)!);
+			cerr(line, fmt::asprintf("'{}' bruges som værdi — Violet kan kun kalde fn'er (og bruge dem i .map/.filter) — clone() virker indtil videre kun i dsh", name)!);
 		};
 		return gx { c = var_name(b), k = kind_of(binds[b].t) };
 	case void => void;

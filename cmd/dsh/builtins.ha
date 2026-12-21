@@ -194,6 +194,34 @@ fn call(name: str, args: []value, line: int) (value | failed) = {
 		if (len(args) < 1 || len(args) > 2) return dief(line, "kill() vil have et job og evt. et signal: kill(job) eller kill(job, \"STOP\")");
 		job_kill(args[0], if (len(args) == 2) tostr(args[1]) else "TERM", line)?;
 		return nilv;
+	// Dash' kræfter (kraefter.ha)
+	case "freeze" =>
+		need(name, args, 1, line)?;
+		job_kill(args[0], "STOP", line)?;
+		return nilv;
+	case "thaw" =>
+		need(name, args, 1, line)?;
+		job_kill(args[0], "CONT", line)?;
+		return nilv;
+	case "boost" =>
+		need(name, args, 1, line)?;
+		job_boost(args[0], line)?;
+		return nilv;
+	case "friction" =>
+		friction(args, line)?;
+		return nilv;
+	// efterbilleder (afterimage.ha)
+	case "afterimage" =>
+		return ai_gem(args, line)?;
+	case "rewind" =>
+		return ai_rewind(args, line)?;
+	case "past" =>
+		return ai_past(args, line)?;
+	case "afterimages" =>
+		return ai_alle(args, line)?;
+	// kloner (clone.ha)
+	case "clone" =>
+		return klon(args, line)?;
 	case "which" =>
 		need(name, args, 1, line)?;
 		match (exec::lookup(tostr(args[0]))) {
