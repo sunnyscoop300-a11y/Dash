@@ -1,0 +1,428 @@
+# fishout/shop.Dash — SHISUAS SHOP i FISH OUT 🦊🪙
+# Del af FISH OUT (eksempler/fishout.Dash).
+#
+# Man tjener SHISUA CLING COIN (SCC) ved at fiske: 1 SCC pr. 100 point.
+# På PC kan man også veksle ægte SCC fra sin tegnebog (cling-coin.Dash) —
+# det er en rigtig Fox Vault-overførsel til tegnebogen "fishout-shop".
+# For mønterne køber man stænger, kroge og outfits til pigerne.
+#
+# Bossuns billeder ligger i fishout/shop/ (mangler et, tegnes en pladsholder):
+#   shop-baggrund.png 960×640 · shisua-shop.png ca. 200×300 · scc-ikon.png 32×32
+#   stang-kulfiber.png · stang-shisua.png · krog-bred.png · krog-guld.png (64×64)
+# Outfits ligger hos fiskerne: fishout/fisker/<pige>-<outfit>-N.png — samme
+# størrelse og stillinger som pigens normale billeder. Shoppen finder dem selv.
+
+let SHOP_FIL = env("HOME", "") + "/.fishout-shop"
+let SCC_PR_POINT = 100        # 1 SCC pr. 100 point
+let OUTFIT_PRIS = 200
+let VEKSEL_BELØB = 100        # ægte SCC pr. tryk på V
+let SHOP_TEGNEBOG = "fishout-shop"
+
+let VARER = [
+    {"id": "stang:bambus", "type": "stang", "navn": "BAMBUS-STANG", "pris": 0, "om": "den gode gamle", "ikon": "stang-bambus.png"},
+    {"id": "stang:kulfiber", "type": "stang", "navn": "KULFIBER-STANG", "pris": 150, "om": "hiver fisken 35% hurtigere op", "ikon": "stang-kulfiber.png"},
+    {"id": "stang:shisua", "type": "stang", "navn": "SHISUA PRO", "pris": 400, "om": "70% hurtigere - og ålen smutter aldrig", "ikon": "stang-shisua.png"},
+    {"id": "krog:normal", "type": "krog", "navn": "ALMINDELIG KROG", "pris": 0, "om": "den gode gamle", "ikon": "krog-normal.png"},
+    {"id": "krog:bred", "type": "krog", "navn": "BRED KROG", "pris": 120, "om": "lettere at ramme fiskene", "ikon": "krog-bred.png"},
+    {"id": "krog:guld", "type": "krog", "navn": "GULDKROG", "pris": 350, "om": "bred - og flere sjældne fisk", "ikon": "krog-guld.png"},
+]
+let FANER = ["stang", "krog", "outfit"]
+let FANE_NAVN = {"stang": "STÆNGER", "krog": "KROGE", "outfit": "OUTFITS"}
+let SJÆLDNE = ["guld", "rubin", "ridder", "vampyr", "enhjørning", "hibiskus", "cowgirl", "sværd"]
+
+let shop_data = {}            # det gemte: scc, ejer, stang, krog, outfit_<pige>
+let fisker_outfits = {}       # pige → [outfit, …] (find_fiskere fylder den)
+let shop_bil = {}             # filnavn → billed-nr.
+let shop_mappe = ""
+let shop_fra = "start"
+let fane = 0
+let valgt = 0
+let besked = ""
+let besked_t = 0.0
+let veksl_trin = 0            # 2 → tegn "VEKSLER…" først, 1 → veksl nu
+let tjent_sidst = 0
+
+fn læs_shop() {
+    if not exists(SHOP_FIL) { return nil }
+    for l in read(SHOP_FIL).lines() {
+        let d = l.split("=")
+        if d.len == 2 { shop_data[d[0].trim()] = d[1].trim() }
+    }
+}
+
+fn gem_shop() {
+    let ud = ""
+    for k in shop_data.keys { ud = ud + "{k}={shop_data[k]}\n" }
+    write(SHOP_FIL, ud)
+}
+
+fn scc() {
+    let s = shop_data.get("scc", "0")
+    if s == "" { return 0 }
+    return int(s)
+}
+
+fn giv_scc(n) {
+    shop_data["scc"] = str(max(0, scc() + n))
+    gem_shop()
+}
+
+fn ejer(id) {
+    for e in shop_data.get("ejer", "").split(",") { if e == id { return true } }
+    return false
+}
+
+fn stang_valg() { return shop_data.get("stang", "bambus") }
+fn krog_valg() { return shop_data.get("krog", "normal") }
+fn outfit_for(pige) { return shop_data.get("outfit_{pige}", "") }
+
+# hvor meget hurtigere stangen hiver op
+fn stang_fart() {
+    let s = stang_valg()
+    if s == "shisua" { return 1.7 }
+    if s == "kulfiber" { return 1.35 }
+    return 1.0
+}
+
+# hvor mange pixels krogen rækker ud til siderne
+fn krog_bredde() {
+    if krog_valg() == "normal" { return 0 }
+    return 14
+}
+
+# guldkrogen: hver 5. nye fisk er en sjælden en
+fn guld_fisk(type) {
+    if krog_valg() == "guld" and random(5) == 0 { return SJÆLDNE[random(SJÆLDNE.len)] }
+    return type
+}
+
+# når et spil er slut: 1 SCC pr. 100 point
+fn tjen_scc(point) {
+    tjent_sidst = int(point / SCC_PR_POINT)
+    if tjent_sidst > 0 { giv_scc(tjent_sidst) }
+}
+
+fn find_shop() {
+    let hjem = env("HOME", "")
+    let mapper = ["fishout/shop", "eksempler/fishout/shop", "{hjem}/Dash/eksempler/fishout/shop", "{hjem}/dash/eksempler/fishout/shop"]
+    if script.contains("/") {
+        let d = script.split("/")
+        let st = []
+        for k in range(d.len - 1) { st.push(d[k]) }
+        mapper = [st.join("/") + "/fishout/shop"] + mapper
+    }
+    for m in mapper {
+        if shop_mappe == "" and exists(m) { shop_mappe = m }
+    }
+}
+
+# et billede fra fishout/shop/, eller -1 hvis det ikke findes endnu
+fn shop_billede(navn) {
+    if shop_bil.has(navn) { return shop_bil[navn] }
+    let nr = -1
+    if shop_mappe != "" and exists("{shop_mappe}/{navn}") { nr = image("{shop_mappe}/{navn}") }
+    shop_bil[navn] = nr
+    return nr
+}
+
+# varerne i en fane (outfits findes ud fra billederne)
+fn fane_varer(ty) {
+    if ty != "outfit" {
+        let ud = []
+        for v in VARER { if v["type"] == ty { ud.push(v) } }
+        return ud
+    }
+    let ud = []
+    for pige in ["luna", "nina"] {
+        if fisker_bil.has(pige) {
+            ud.push({"id": "outfit:{pige}:", "type": "outfit", "pige": pige, "outfit": "", "navn": "{fisker_navn(pige)} - NORMAL", "pris": 0, "om": "hendes eget tøj"})
+            for o in fisker_outfits.get(pige, []) {
+                ud.push({"id": "outfit:{pige}:{o}", "type": "outfit", "pige": pige, "outfit": o, "navn": "{fisker_navn(pige)} - {outfit_navn(pige, o)}", "pris": OUTFIT_PRIS, "om": "nyt outfit"})
+            }
+        }
+    }
+    return ud
+}
+
+fn outfit_navn(pige, o) {
+    let d = fisker_data(pige, o)
+    if d.has("navn") and o != "" { return d["navn"] }
+    return o.upper()
+}
+
+fn i_brug(v) {
+    let d = v["id"].split(":")
+    if v["type"] == "stang" { return stang_valg() == d[1] }
+    if v["type"] == "krog" { return krog_valg() == d[1] }
+    return outfit_for(v["pige"]) == v["outfit"]
+}
+
+fn har(v) { return v["pris"] == 0 or ejer(v["id"]) }
+
+fn tag_i_brug(v) {
+    let d = v["id"].split(":")
+    if v["type"] == "outfit" { shop_data["outfit_{v["pige"]}"] = v["outfit"] }
+    else { shop_data[v["type"]] = d[1] }
+    gem_shop()
+}
+
+fn køb(v) {
+    if har(v) {
+        tag_i_brug(v)
+        sig("{v["navn"]} er i brug!")
+        return nil
+    }
+    if scc() < v["pris"] {
+        sig("Du mangler {v["pris"] - scc()} SCC, Player Two!")
+        return nil
+    }
+    shop_data["scc"] = str(scc() - v["pris"])
+    let e = shop_data.get("ejer", "")
+    if e == "" { shop_data["ejer"] = v["id"] } else { shop_data["ejer"] = e + "," + v["id"] }
+    tag_i_brug(v)
+    sig("Tak for handlen! {v["navn"]} er din.")
+}
+
+fn sig(tekst) {
+    besked = tekst
+    besked_t = 3.5
+}
+
+fn åbn_shop(fra) {
+    shop_fra = fra
+    tilstand = "shop"
+    valgt = 0
+    sig("Velkommen i butikken, Player Two!")
+}
+
+# ── veksling af ægte SCC (kun på PC med cling-coin.Dash) ──
+fn cling_sti() {
+    let hjem = env("HOME", "")
+    for s in ["{hjem}/Dash/eksempler/cling-coin.Dash", "{hjem}/dash/eksempler/cling-coin.Dash"] {
+        if exists(s) { return s }
+    }
+    return ""
+}
+
+fn tegnebog() { return env("FISHOUT_TEGNEBOG", "shitotsu") }
+fn scc_hjem() { return env("SCC_HJEM", env("HOME", "") + "/.scc") }
+
+fn kan_veksle() {
+    return cling_sti() != "" and which("dsh") != nil and exists("{scc_hjem()}/tegnebøger/{tegnebog()}")
+}
+
+fn veksl() {
+    let cc = cling_sti()
+    let tb = tegnebog()
+    let hjem = scc_hjem()
+    # butikkens tegnebog laves første gang
+    if not exists("{hjem}/tegnebøger/{SHOP_TEGNEBOG}") {
+        try dsh $cc ny $SHOP_TEGNEBOG > /dev/null 2> /dev/null
+    }
+    let nr = read("{hjem}/tegnebøger/{tb}/næste_nr").trim()
+    let tx = "{hjem}/tx/{tb}-{nr}"
+    let antal = str(VEKSEL_BELØB)
+    let gf = "gennemfør"
+    try dsh $cc send $tb $SHOP_TEGNEBOG $antal > /dev/null 2> /dev/null
+    if status != 0 or not exists(tx) {
+        sig("Fox Vault kunne ikke underskrive. Tjek {tb}.")
+        return nil
+    }
+    try dsh $cc $gf $tx > /dev/null 2> /dev/null
+    if status != 0 {
+        sig("Fox Vault afviste det - har {tb} nok SCC?")
+        return nil
+    }
+    giv_scc(VEKSEL_BELØB)
+    sig("+{VEKSEL_BELØB} SCC fra {tb}! Mineren tager den i næste blok.")
+}
+
+# taster i shoppen; giver true, når man går ud
+fn shop_opdater(dt) {
+    besked_t = max(0.0, besked_t - dt)
+    if veksl_trin == 1 {
+        veksl_trin = 0
+        veksl()
+    } else if veksl_trin == 2 {
+        veksl_trin = 1
+    }
+    if pressed("esc") or pressed("s") { return true }
+    let ty = FANER[fane]
+    let varer = fane_varer(ty)
+    if pressed("right") or pressed("d") {
+        fane = (fane + 1) % FANER.len
+        valgt = 0
+    }
+    if pressed("left") or pressed("a") {
+        fane = (fane + FANER.len - 1) % FANER.len
+        valgt = 0
+    }
+    if pressed("down") { valgt = min(max(0, varer.len - 1), valgt + 1) }
+    if pressed("up") { valgt = max(0, valgt - 1) }
+    if (pressed("enter") or pressed("space")) and varer.len > 0 { køb(varer[min(valgt, varer.len - 1)]) }
+    if pressed("v") {
+        if kan_veksle() {
+            sig("VEKSLER {VEKSEL_BELØB} SCC... Fox Vault underskriver")
+            veksl_trin = 2
+        } else {
+            sig("Veksling virker kun på PC med din SCC-tegnebog")
+        }
+    }
+    return false
+}
+
+# ── tegning ──
+fn tegn_mønt(x, y, s) {
+    let nr = shop_billede("scc-ikon.png")
+    if nr >= 0 {
+        draw(nr, x, y, s, s)
+        return nil
+    }
+    round_rect(x, y, s, s, s / 5, "#e8762c")
+    round_rect(x + s / 8, y + s / 8, s - s / 4, s - s / 4, s / 8, "#2a1a14")
+    let t = "S"
+    text(x + (s - text_width(t, 1)) / 2, y + s / 2 - 8, t, "#ffb070", 1)
+}
+
+fn tegn_ikon(v, x, y) {
+    round_rect(x, y, 56, 56, 10, "#24123a")
+    if v["type"] == "outfit" {
+        let nøgle = v["pige"]
+        if v["outfit"] != "" { nøgle = v["pige"] + ":" + v["outfit"] }
+        if fisker_bil.has(nøgle) {
+            let d = fisker_data(v["pige"], v["outfit"])
+            let sk = min(52.0 / d["w"], 52.0 / d["h"])
+            let w = int(d["w"] * sk)
+            let h = int(d["h"] * sk)
+            draw(fisker_bil[nøgle][0], x + (56 - w) / 2, y + (56 - h) / 2, w, h)
+        }
+        return nil
+    }
+    let nr = shop_billede(v["ikon"])
+    if nr >= 0 {
+        draw(nr, x - 4, y - 4, 64, 64)
+        return nil
+    }
+    let d = v["id"].split(":")
+    if v["type"] == "stang" {
+        let f = "#c8964a"
+        if d[1] == "kulfiber" { f = "#3a3a46" }
+        if d[1] == "shisua" { f = "#b46cff" }
+        line(x + 10, y + 48, x + 48, y + 8, f)
+        line(x + 11, y + 48, x + 49, y + 8, f)
+        line(x + 12, y + 48, x + 50, y + 8, f)
+        line(x + 49, y + 8, x + 49, y + 30, "#ffffff")
+    } else {
+        let f = "#c8d0dc"
+        if d[1] == "guld" { f = "#ffd84a" }
+        let b = 4
+        if d[1] != "normal" { b = 8 }
+        rect(x + 30, y + 10, 4, 30, f)
+        rect(x + 30 - b * 3, y + 38, b * 3 + 4, 4, f)
+        rect(x + 30 - b * 3, y + 26, 4, 14, f)
+    }
+}
+
+fn shop_tegn(t) {
+    let bg = shop_billede("shop-baggrund.png")
+    if bg >= 0 { draw(bg, 0, 0, W, H) } else {
+        clear("#1a0d2e")
+        rect(0, 0, W, 90, "#120822")
+        rect(0, 86, W, 4, "#e8762c")
+        # lyskæder i butikken
+        let k = 0
+        while k < 24 {
+            let c = "#e8762c"
+            if (int(t * 3) + k) % 3 == 0 { c = "#b46cff" }
+            if (int(t * 3) + k) % 3 == 1 { c = "#ffd84a" }
+            circle(20 + k * 40, 100 + int(sin(k * 0.9) * 6), 5, c)
+            k += 1
+        }
+        rect(0, 520, 250, 120, "#5a3220")      # disken
+        rect(0, 516, 250, 8, "#e8762c")
+    }
+    # Shisua bag disken
+    let sh = shop_billede("shisua-shop.png")
+    if sh >= 0 { draw(sh, 25, 200 + int(sin(t * 2) * 3), 200, 300) } else {
+        round_rect(45, 230 + int(sin(t * 2) * 3), 160, 270, 30, "#3a1f5c")
+        text(125 - text_width("SHISUA", 2) / 2, 340, "SHISUA", "#b46cff", 2)
+    }
+    # taleboble
+    if besked_t > 0 {
+        round_rect(20, 120, 260, 70, 14, "#ffffff")
+        polygon([[120, 188], [150, 188], [128, 206]], "#ffffff")
+        let ord = besked.split(" ")
+        let linje = ""
+        let ly = 130
+        for o in ord {
+            if text_width(linje + " " + o, 1) > 240 and linje != "" {
+                text(32, ly, linje, "#2a1040", 1)
+                ly += 18
+                linje = o
+            } else if linje == "" { linje = o } else { linje = linje + " " + o }
+        }
+        if linje != "" and ly < 186 { text(32, ly, linje, "#2a1040", 1) }
+    }
+    # titel og pung
+    text(30, 24, "SHISUAS SHOP", "#ffb070", 3)
+    let p = "{scc()} SCC"
+    let pb = text_width(p, 2)
+    round_rect(W - pb - 90, 18, pb + 70, 50, 12, "#2a1a3e")
+    outline(W - pb - 90, 18, pb + 70, 50, "#e8762c")
+    tegn_mønt(W - pb - 80, 27, 32)
+    text(W - pb - 38, 27, p, "#ffd84a", 2)
+    # faner
+    let fx = 300
+    for i in range(FANER.len) {
+        let navn = FANE_NAVN[FANER[i]]
+        let b = text_width(navn, 2) + 30
+        let bg2 = "#24123a"
+        let tf = "#9a86b8"
+        if i == fane {
+            bg2 = "#e8762c"
+            tf = "#1a0d2e"
+        }
+        round_rect(fx, 110, b, 44, 10, bg2)
+        text(fx + 15, 116, navn, tf, 2)
+        fx += b + 12
+    }
+    # varerne
+    let varer = fane_varer(FANER[fane])
+    round_rect(290, 164, 650, 380, 16, "#120822d0")
+    if varer.len == 0 {
+        text(320, 200, "Ingen outfits endnu - tegn dem i Veruca!", "#bfa8e0", 1)
+    }
+    let fra = max(0, min(valgt - 2, varer.len - 5))
+    let y = 176
+    for i in range(varer.len) {
+        if i >= fra and i < fra + 5 {
+            let v = varer[i]
+            if i == valgt {
+                round_rect(300, y - 4, 630, 70, 12, "#3a1f5c")
+                outline(300, y - 4, 630, 70, "#e8762c")
+            }
+            tegn_ikon(v, 312, y)
+            text(384, y + 4, v["navn"], "#ffffff", 2)
+            text(384, y + 40, v["om"], "#bfa8e0", 1)
+            let st = ""
+            let sf = "#ffd84a"
+            if i_brug(v) {
+                st = "I BRUG"
+                sf = "#7dff7a"
+            } else if har(v) {
+                st = "DIN"
+                sf = "#5fc8ff"
+            } else { st = "{v["pris"]} SCC" }
+            text(915 - text_width(st, 2), y + 16, st, sf, 2)
+            y += 74
+        }
+    }
+    # bund
+    rect(0, 596, W, 44, "#120822")
+    let hj = "<> fane  ^v vælg  ENTER køb/brug  ESC tilbage"
+    if kan_veksle() { hj = hj + "  V veksl {VEKSEL_BELØB} SCC" }
+    text((W - text_width(hj, 1)) / 2, 610, hj, "#bfa8e0", 1)
+}
+
+læs_shop()
+find_shop()

@@ -23,7 +23,7 @@ const JJ_FNS: [_]str = ["window", "frame", "close_window", "clear", "rect", "out
 	"button", "mouse", "clicked", "right_clicked", "mouse_down", "wheel", "key",
 	"pressed", "typed", "delta", "width", "height", "image", "draw", "image_size", "free_image", "window_icon",
 	"textbox", "focused", "submitted", "textbox_set", "clipboard", "set_clipboard",
-	"sound", "sound_file", "play", "screenshot", "blit", "stream_pcm", "fullscreen", "window_size", "pad_name", "pad_button", "pad_axis",
+	"sound", "sound_file", "play", "screenshot", "blit", "stream_pcm", "fullscreen", "smooth", "window_size", "pad_name", "pad_button", "pad_axis",
 	"camera", "fog", "box3d", "floor3d", "circle3d", "project", "render3d"];
 
 const BUILTIN_CMDS: [_]str = ["echo", "cd", "exit", "fail"];

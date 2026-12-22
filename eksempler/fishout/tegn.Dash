@@ -177,7 +177,7 @@ fn hud(score, tid, rekord) {
 
 fn fod() {
     rect(0, FOD, W, H - FOD, "#0d2a5c")
-    let t = "Powered by Dash 0.16 — Zabuton"
+    let t = "Powered by Dash 0.19 — Ronana"
     let b = text_width(t, 2)
     rect(40, FOD + 18, (W - b) / 2 - 60, 3, "#2a7fe0")
     rect((W + b) / 2 + 20, FOD + 18, (W - b) / 2 - 60, 3, "#2a7fe0")

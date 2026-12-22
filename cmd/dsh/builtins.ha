@@ -458,7 +458,7 @@ fn attr(obj: value, name: str, line: int) (value | failed) = {
 			let parts: []value = [];
 			let it = strings::iter(s);
 			for (let r => strings::next(&it)) {
-				append(parts, strings::fromrunes([r])!)!;
+				append(parts, tegn_str(r))!;
 			};
 			return newlist(parts);
 		case "ext" =>

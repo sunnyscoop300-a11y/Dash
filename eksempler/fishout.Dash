@@ -3,17 +3,19 @@
 # bob-navn: FISH OUT
 # bob-kategori: spil
 # bob-farve: #ffc93c
-# bob-om: Et lille pixel-fiskespil: sejl båden, sænk krogen og fang fisk på 60 sekunder. Guldfisk giver 100, støvler trækker fra.
+# bob-om: Et lille pixel-fiskespil: sejl båden, sænk krogen og fang fisk på 60 sekunder. Tjen SHISUA CLING COIN og køb stænger, kroge og outfits i Shisuas shop.
 #
 #   dsh eksempler/fishout.Dash          (eller violet run eksempler/fishout.Dash)
 #
 # Piletaster (eller A/D) sejler båden, mellemrum sænker og hiver krogen,
-# P pause, M lyd til/fra, Enter starter, Esc lukker. Rekorden gemmes i ~/.fishout.
+# P pause, M lyd til/fra, Enter starter, S åbner Shisuas shop, Esc lukker.
+# Rekorden gemmes i ~/.fishout, SCC og det du har købt i ~/.fishout-shop.
 #
 # FISH OUT er også en test af det nye i Dash: modulerne hentes med sprint 💨,
 # fiskene vælges med match-intervaller og -vagter, og violet prof kan måle det.
 
 sprint "fishout/tegn"
+sprint "fishout/shop"
 sprint "fishout/fisk"
 sprint "fishout/krog"
 
@@ -116,7 +118,8 @@ fn statistik() {
 }
 
 fn rammer(f, x, y) {
-    return x >= f["x"] and x <= f["x"] + f["b"] and y >= f["y"] - 6 and y <= f["y"] + f["h"] + 6
+    let b = krog_bredde()
+    return x >= f["x"] - b and x <= f["x"] + f["b"] + b and y >= f["y"] - 6 and y <= f["y"] + f["h"] + 6
 }
 
 # touch (mobil): venstre tredjedel = sejl til venstre, højre = til højre,
@@ -157,6 +160,7 @@ fn opdater(dt) {
             ny_rekord = true
             write(GEM, "{rekord}\n")
         }
+        tjen_scc(score)
         spil(slutlyd)
         statistik()
         return
@@ -199,8 +203,9 @@ fn opdater(dt) {
         if fangst != nil and fangst["type"] == "ridder" { fart = 240 }   # tung rustning
         if fangst != nil and fangst["type"] == "cowgirl" { fart = 250 }  # hun gør modstand
         if fangst != nil and fangst["type"] == "big" { fart = 170 }      # kæmpetung
+        fart = fart * stang_fart()                                         # stangen fra shoppen
         # ålen er glat: den kan smutte af krogen på vej op
-        if fangst != nil and fangst["type"] == "ål" and random(1000) < int(dt * 450) {
+        if fangst != nil and fangst["type"] == "ål" and stang_valg() != "shisua" and random(1000) < int(dt * 450) {
             pop(kx - 30, krog_y - 20, "GLAT!", "#c8c46a")
             spil(plask)
             fangst = nil
@@ -395,64 +400,75 @@ fn boks(y, h) {
 let skud = env("FISHOUT_SKUD", "")
 let skud_n = 0
 if env("FISHOUT_TILSTAND", "") == "spil" { nyt_spil() }
+if env("FISHOUT_TILSTAND", "") == "shop" { åbn_shop("start") }
 
 while frame() {
     let dt = min(delta(), 0.05)
-    if key("esc") { break }
-    if pressed("m") { lyd = not lyd }
-    if tilstand == "spil" and pressed("p") { pause = not pause }
-    # F skifter fisker på start- og slutskærmen
-    if tilstand != "spil" and pressed("f") {
-        fisker = næste_fisker()
-        write(FISKER_FIL, fisker + "\n")
-    } else if tilstand != "spil" and (pressed("enter") or pressed("space") or clicked()) {
-        nyt_spil()
-    } else if tilstand == "spil" and not pause {
+    if tilstand == "shop" {
         t += dt
-        opdater(dt)
-        vælg_pige(dt)
+        if shop_opdater(dt) { tilstand = shop_fra }
+        shop_tegn(t)
     } else {
-        t += dt
-    }
-    # bobler og point-tekster lever videre i alle tilstande
-    if random(6) == 0 { bobler.push([random(W), BUND - 10, 2 + random(4)]) }
-    let nb = []
-    for b in bobler {
-        b[1] -= 50 * dt
-        if b[1] > VAND + 4 { nb.push(b) }
-    }
-    bobler = nb
-    let np = []
-    for p in pops {
-        p["y"] -= 40 * dt
-        p["t"] -= dt
-        if p["t"] > 0 { np.push(p) }
-    }
-    pops = np
+        if pressed("esc") { break }
+        if pressed("m") { lyd = not lyd }
+        if tilstand == "spil" and pressed("p") { pause = not pause }
+        # S åbner Shisuas shop, F skifter fisker på start- og slutskærmen
+        if tilstand != "spil" and pressed("s") {
+            åbn_shop(tilstand)
+        } else if tilstand != "spil" and pressed("f") {
+            fisker = næste_fisker()
+            write(FISKER_FIL, fisker + "\n")
+        } else if tilstand != "spil" and (pressed("enter") or pressed("space") or clicked()) {
+            nyt_spil()
+        } else if tilstand == "spil" and not pause {
+            t += dt
+            opdater(dt)
+            vælg_pige(dt)
+        } else {
+            t += dt
+        }
+        # bobler og point-tekster lever videre i alle tilstande
+        if random(6) == 0 { bobler.push([random(W), BUND - 10, 2 + random(4)]) }
+        let nb = []
+        for b in bobler {
+            b[1] -= 50 * dt
+            if b[1] > VAND + 4 { nb.push(b) }
+        }
+        bobler = nb
+        let np = []
+        for p in pops {
+            p["y"] -= 40 * dt
+            p["t"] -= dt
+            if p["t"] > 0 { np.push(p) }
+        }
+        pops = np
 
-    tegn_alt()
-    if tilstand == "start" {
-        boks(200, 350)
-        midt(240, "FISH OUT", "#ffc93c", 5)
-        midt(320, "Fang så mange fisk du kan på 60 sekunder!", "#ffffff", 1)
-        midt(346, "Piletaster sejler · mellemrum sænker og hiver krogen", "#bfe6ff", 1)
-        midt(372, "Rubin +200 · guld +100 · sværdfisk +75 · ål +40 (glat!) · støvle -50", "#ffd84a", 1)
-        midt(398, "DarkFish +66 = DARK TIME: dobbelt point i 8 sek!", "#c48cff", 1)
-        midt(424, "AlkaFish +120 · Flora +130 · Enhjørning +150", "#ff9bd8", 1)
-        midt(446, "Hibiskus +140 · Sarah +110 · de er sjældne!", "#ffb070", 1)
-        midt(470, "Månefisk +90 = MOON TIME · fang BIG FISH +300 = BONUS LEVEL!", "#ffe680", 1)
-        let fn_navn = fisker_navn(fisker)
-        midt(492, "Tryk ENTER", "#7dff7a", 2)
-        midt(524, "F: skift fisker · nu: {fn_navn}", "#bfe6ff", 1)
-    } else if tilstand == "slut" {
-        boks(220, 220)
-        midt(244, "TIDEN ER GÅET!", "#ffc93c", 3)
-        midt(300, "Score: {score}", "#ffffff", 3)
-        if ny_rekord { midt(350, "NY REKORD!", "#7dff7a", 2) } else { midt(350, "Rekord: {rekord}", "#ffd84a", 2) }
-        midt(400, "ENTER for at fiske igen", "#bfe6ff", 1)
-    } else if pause {
-        boks(260, 100)
-        midt(296, "PAUSE", "#ffffff", 3)
+        tegn_alt()
+        if tilstand == "start" {
+            boks(200, 372)
+            midt(240, "FISH OUT", "#ffc93c", 5)
+            midt(320, "Fang så mange fisk du kan på 60 sekunder!", "#ffffff", 1)
+            midt(346, "Piletaster sejler · mellemrum sænker og hiver krogen", "#bfe6ff", 1)
+            midt(372, "Rubin +200 · guld +100 · sværdfisk +75 · ål +40 (glat!) · støvle -50", "#ffd84a", 1)
+            midt(398, "DarkFish +66 = DARK TIME: dobbelt point i 8 sek!", "#c48cff", 1)
+            midt(424, "AlkaFish +120 · Flora +130 · Enhjørning +150", "#ff9bd8", 1)
+            midt(446, "Hibiskus +140 · Sarah +110 · de er sjældne!", "#ffb070", 1)
+            midt(470, "Månefisk +90 = MOON TIME · fang BIG FISH +300 = BONUS LEVEL!", "#ffe680", 1)
+            let fn_navn = fisker_navn(fisker)
+            midt(492, "Tryk ENTER", "#7dff7a", 2)
+            midt(524, "F: skift fisker · nu: {fn_navn}", "#bfe6ff", 1)
+            midt(548, "S: SHISUAS SHOP · du har {scc()} SCC", "#ffb070", 1)
+        } else if tilstand == "slut" {
+            boks(220, 220)
+            midt(244, "TIDEN ER GÅET!", "#ffc93c", 3)
+            midt(300, "Score: {score}", "#ffffff", 3)
+            if ny_rekord { midt(350, "NY REKORD!", "#7dff7a", 2) } else { midt(350, "Rekord: {rekord}", "#ffd84a", 2) }
+            if tjent_sidst > 0 { midt(382, "+{tjent_sidst} SCC · i alt {scc()} SCC", "#ffb070", 1) }
+            midt(406, "ENTER for at fiske igen · S: Shisuas shop", "#bfe6ff", 1)
+        } else if pause {
+            boks(260, 100)
+            midt(296, "PAUSE", "#ffffff", 3)
+        }
     }
     if skud != "" {
         skud_n += 1

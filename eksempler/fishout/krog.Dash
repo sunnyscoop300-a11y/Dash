@@ -14,6 +14,24 @@ let FISKERE = {
              "spids": [[87, 77], [90, 56], [100, 66], [88, 67], [79, 44], [94, 75]],
              "klar": 0, "kast": [1, 2], "hiver": 3, "bid": 5, "jubel": 4, "hænger": [81, 70]},
 }
+# outfits fra Shisuas shop, der har deres egne billeder og stillinger
+# (fishout/fisker/<pige>-<outfit>-N.png). Outfits, der ikke står her, skal have
+# samme antal billeder og samme stillinger som pigens normale billeder.
+let OUTFIT_DATA = {
+    "nina-sharkqueen": {"navn": "SHARK QUEEN", "n": 8, "w": 116, "h": 174, "dx": 59, "dy": -120,
+             "spids": [[85, 78], [89, 57], [99, 66], [95, 84], [96, 74], [93, 76], [90, 70], [78, 44]],
+             "klar": 0, "kast": [1, 2], "hiver": 6, "bid": 5, "jubel": 7, "hænger": [80, 66]},
+    "nina-sharkqueen2": {"navn": "SHARK QUEEN II", "n": 8, "w": 109, "h": 103, "dx": 64, "dy": -83,
+             "spids": [[76, 47], [82, 29], [12, 13], [100, 51], [89, 50], [90, 50], [90, 44], [84, 24]],
+             "klar": 0, "kast": [1, 2, 3], "hiver": 4, "bid": 6, "jubel": 7, "hænger": [87, 44]},
+}
+
+# stillingerne for en pige i et outfit ("" = hendes eget tøj)
+fn fisker_data(f, o) {
+    if o != "" and OUTFIT_DATA.has("{f}-{o}") { return OUTFIT_DATA["{f}-{o}"] }
+    return FISKERE[f]
+}
+
 let FISKER_RÆKKE = ["luna", "nina", "gubben"]
 let fisker_bil = {}
 let fisker = "luna"            # luna, nina eller gubben (den gamle fisker)
@@ -51,6 +69,28 @@ fn find_fiskere() {
                 fisker_bil[navn] = bil
             }
         }
+        # outfits fra shoppen: <navn>-<outfit>-N.png
+        let fundne = []
+        for m in mapper {
+            let filer = []
+            if exists(m) { filer = $(try ls $m 2> /dev/null).trim().lines() }
+            for fil in filer {
+                if fil == "{navn}-0.png" or not fil.starts_with("{navn}-") or not fil.ends_with("-0.png") { continue }
+                let o = fil.replace("{navn}-", "").replace("-0.png", "")
+                if not fundne.contains(o) and not fisker_bil.has("{navn}:{o}") {
+                    let on = fisker_data(navn, o)["n"]
+                    let alle = true
+                    for i in range(on) { if not exists("{m}/{navn}-{o}-{i}.png") { alle = false } }
+                    if alle {
+                        let bil = []
+                        for i in range(on) { bil.push(image("{m}/{navn}-{o}-{i}.png")) }
+                        fisker_bil["{navn}:{o}"] = bil
+                        fundne.push(o)
+                    }
+                }
+            }
+        }
+        fisker_outfits[navn] = fundne
     }
 }
 
@@ -76,7 +116,11 @@ fn tegn_båd(x, t) {
     let y = VAND - 30 + int(sin(t * 2) * 2)
     spids = [x + 149, y - 64]
     if FISKERE.has(fisker) and fisker_bil.has(fisker) {
-        let d = FISKERE[fisker]
+        # outfit fra shoppen, hvis hun har et på (med sine egne stillinger)
+        let nøgle = fisker
+        let o = outfit_for(fisker)
+        if o != "" and fisker_bil.has("{fisker}:{o}") { nøgle = "{fisker}:{o}" } else { o = "" }
+        let d = fisker_data(fisker, o)
         let n = d["klar"]
         if fisker_tilstand == "kast" {
             let k = d["kast"]
@@ -84,7 +128,7 @@ fn tegn_båd(x, t) {
         } else if fisker_tilstand == "hiver" { n = d["hiver"] }
         else if fisker_tilstand == "bid" { n = d["bid"] }
         else if fisker_tilstand == "jubel" { n = d["jubel"] }
-        draw(fisker_bil[fisker][n], x + d["dx"], y + d["dy"], d["w"], d["h"])
+        draw(fisker_bil[nøgle][n], x + d["dx"], y + d["dy"], d["w"], d["h"])
         spids = [x + d["dx"] + d["spids"][n][0], y + d["dy"] + d["spids"][n][1]]
         # når hun jubler, hænger den fisk, man faktisk har fanget, på stangen
         if fisker_tilstand == "jubel" {
@@ -131,8 +175,11 @@ fn stang_spids(x) {
 
 fn tegn_krog(x, y, fangst) {
     line(spids[0], spids[1], x + 149, y, "#ffffff")
-    # selve krogen
-    rect(x + 147, y, 4, 16, "#c8d0dc")
-    rect(x + 139, y + 12, 12, 4, "#c8d0dc")
-    rect(x + 139, y + 4, 4, 10, "#c8d0dc")
+    # selve krogen (bred og guld fra shoppen)
+    let f = "#c8d0dc"
+    if krog_valg() == "guld" { f = "#ffd84a" }
+    let b = krog_bredde()
+    rect(x + 147, y, 4, 16, f)
+    rect(x + 139 - b, y + 12, 12 + b, 4, f)
+    rect(x + 139 - b, y + 4, 4, 10, f)
 }

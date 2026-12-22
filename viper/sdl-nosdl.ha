@@ -75,6 +75,7 @@ type sdl_event = [7]u64;
 @symbol("SDL_SetWindowFullscreen") fn sdl_setwindowfullscreen(w: *sdl_window, flags: u32) int;
 @symbol("SDL_SetWindowSize") fn sdl_setwindowsize(w: *sdl_window, width: int, height: int) void;
 @symbol("SDL_SetWindowPosition") fn sdl_setwindowposition(w: *sdl_window, x: int, y: int) void;
+@symbol("SDL_SetTextureScaleMode") fn sdl_settexturescalemode(t: *sdl_texture, mode: int) int;
 @symbol("SDL_RenderSetLogicalSize") fn sdl_rendersetlogicalsize(r: *sdl_renderer, w: int, h: int) int;
 @symbol("SDL_RenderWindowToLogical") fn sdl_renderwindowtological(r: *sdl_renderer,
 	wx: int, wy: int, lx: *f32, ly: *f32) void;
@@ -248,6 +249,10 @@ fn sdl_cursor(be: *sdl_backend, on: bool) void = {
 
 fn sdl_fullscreen(be: *sdl_backend, on: bool) bool =
 	sdl_setwindowfullscreen(be.win, if (on) SDL_WINDOW_FULLSCREEN_DESKTOP else 0) == 0;
+
+// 0 = nearest (skarpe pixels, til spil), 1 = linear (bløde kanter, til video)
+fn sdl_smooth(be: *sdl_backend, on: bool) bool =
+	sdl_settexturescalemode(be.tex, if (on) 1 else 0) == 0;
 
 fn sdl_size(be: *sdl_backend, w: int, h: int) bool = {
 	sdl_setwindowfullscreen(be.win, 0);

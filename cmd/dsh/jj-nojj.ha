@@ -429,6 +429,10 @@ fn jj_call(name: str, args: []value, line: int) (value | failed | void) = {
 		// fullscreen(true/false) → true, hvis vinduet kunne (kun SDL2 endnu)
 		need(name, args, 1, line)?;
 		return viper::set_fullscreen(jj_window(name, line)?, truthy(args[0]));
+	case "smooth" =>
+		// smooth(true/false): blød opskalering (video) eller skarpe pixels (spil)
+		need(name, args, 1, line)?;
+		return viper::set_smooth(jj_window(name, line)?, truthy(args[0]));
 	case "window_size" =>
 		// window_size(b, h): vinduet på skærmen; tegnefladen skaleres med
 		if (len(args) != 2) return die(line, "window_size() vil have bredde og højde");

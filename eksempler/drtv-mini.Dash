@@ -1,0 +1,1049 @@
+#!/usr/bin/env dsh
+# drtv-mini.Dash — DRTV Mini: se DRTV i Dash med JJGui 📺
+# bob-navn: DRTV Mini
+# bob-kategori: program
+# bob-farve: #f5cf16
+# bob-om: Se DRTV på PC'en: bladr i Ultra, Ramasjang og Minisjang, åbn en serie for alle afsnit, og se dem i mpv med danske undertekster. Indsæt også en hvilken som helst DRTV-adresse.
+#
+# Ligesom WT Mini og SJ Mini: hjælperen drtv-mini/hent.py henter DRTV's
+# katalog i baggrunden, og mpv (med yt-dlp) afspiller udsendelserne.
+#
+#   dsh eksempler/drtv-mini.Dash
+#
+# Klik på et program for at se det i appens egen afspiller (mellemrum = pause,
+# pile = spol/lyd, U = undertekster, M = åbn i mpv i stedet), højreklik for
+# hele serien. Stjernen følger
+# en serie under MIN LISTE. Indsæt en adresse fra dr.dk/drtv nederst og tryk
+# Enter. U slår danske undertekster til/fra. Esc går tilbage og lukker.
+# Uden DR-login giver DRTV's katalog børneprofilen, så Ultra, Ramasjang og
+# Minisjang kan bladres i — men alle adresser kan afspilles.
+# Kræver python3, yt-dlp og ffmpeg (mpv kun til M). Data i ~/.local/share/drtv-mini.
+
+let HJEM = env("HOME", ".")
+let DATA = env("DRTV_DATA", "{HJEM}/.local/share/drtv-mini")
+let HENT = env("DRTV_HENT", "")
+for h in ["{HJEM}/Dash/eksempler/drtv-mini/hent.py",
+          "{HJEM}/dash/eksempler/drtv-mini/hent.py", "eksempler/drtv-mini/hent.py", "drtv-mini/hent.py"] {
+    if HENT == "" and exists(h) { HENT = h }
+}
+mkdir -p "{DATA}/billeder"
+
+# ── farver: gul, sort kappe og lysegrønt ────────────────────────────
+# (LILLA/LILLA_M er bare navnene på knapfarven - skift dem her for et nyt tema)
+let BG = "#14161c"
+let TOP = "#0b0c10"
+let KORT = "#22252e"
+let KORT_VARM = "#2c3040"
+let LINJE = "#3a3f52"
+let LILLA = "#f5cf16"
+let LILLA_M = "#ffe14d"
+let KNAP_TEKST = "#16130a"
+let GRØN = "#7ee07a"
+let TEKST = "#f6f2e2"
+let DÆMP = "#9a9a9a"
+let GUL = "#ffd23a"
+let RØD = "#ff5a5a"
+
+let W = 1100
+let H = 720
+let TOP_H = 104
+let BUND_H = 64
+let KW = 176          # kortets billede: 176×99 (16:9)
+let KH = 99
+let TRIN = 190
+let RÆKKE_H = 196
+let SYNLIGE = 5
+
+window("DRTV Mini", W, H)
+
+# ── tilstand ─────────────────────────────────────────────────────────
+let FANER = [["ULTRA", "/ultra"], ["RAMASJANG", "/ramasjang"], ["MINISJANG", "/minisjang"]]
+let fane = "/ultra"
+let rækker = []          # [{titel, kort: [...], fra}]
+let sider = {}           # sti → rækker (det, der allerede er hentet)
+let alle_kort = {}       # sti → kort (til søgningen)
+let rul = 0
+let tid = 0.0
+let besked = ""
+let besked_farve = DÆMP
+let besked_t = 0.0
+let job = nil
+let job_fil = ""
+let job_sti = ""
+let billed_job = nil
+let billed_t = 0.0
+let ønske_t = 0.0
+let sidste_ønske = ""
+let søg = ""
+let adr = ""
+let visning = "hjem"      # hjem · serie · mine
+let undertekster = true
+let fuld = false
+let mine = []            # MIN LISTE, når den vises
+let søg_q = "-"          # søgningen, som søg_svar hører til
+let søg_svar = []
+let serie_t = 0.0
+
+let serie = {"titel": "", "om": "", "sti": "", "png": "", "url": "", "pic": -1, "fav": false}
+let sæsoner = []          # [{titel, afsnit: [...]}]
+let sæson = 0
+let serie_rul = 0
+let serie_job = nil
+let serie_fil = ""
+
+let SET = "{DATA}/set.txt"
+let FAV = "{DATA}/favoritter.tsv"
+let set_før = {}
+if exists(SET) { for l in read(SET).lines() { if l != "" { set_før[l] = true } } }
+
+# ── små hjælpere ─────────────────────────────────────────────────────
+fn sig(farve, s) {
+    besked = s
+    besked_farve = farve
+    besked_t = 6.0
+}
+
+fn inde(x, y, w, h) {
+    let m = mouse()
+    return m[0] >= x and m[0] < x + w and m[1] >= y and m[1] < y + h
+}
+
+fn klip(s, maxw) {
+    if text_width(s, 1) <= maxw { return s }
+    let r = ""
+    for c in s.chars {
+        if text_width(r + c + "...", 1) > maxw { return r + "..." }
+        r += c
+    }
+    return r
+}
+
+fn ombryd(s, maxw, maxl) {
+    let linjer = []
+    let l = ""
+    for o in s.split(" ") {
+        let prøv = o
+        if l != "" { prøv = l + " " + o }
+        if text_width(prøv, 1) <= maxw { l = prøv } else {
+            if l != "" { linjer.push(l) }
+            l = o
+            if linjer.len == maxl { return linjer }
+        }
+    }
+    if l != "" and linjer.len < maxl { linjer.push(l) }
+    if linjer.len == maxl { linjer[maxl - 1] = klip(linjer[maxl - 1], maxw) }
+    return linjer
+}
+
+fn chip(x, y, w, s, til) {
+    let over = inde(x, y, w, 28)
+    let bg = KORT
+    if til { bg = LILLA } else if over { bg = KORT_VARM }
+    round_rect(x, y, w, 28, 14, bg)
+    let c = DÆMP
+    if over { c = TEKST }
+    if til { c = KNAP_TEKST }
+    text(x + (w - text_width(s, 1)) / 2, y + 6, s, c, 1)
+    return over and clicked()
+}
+
+fn knap(x, y, w, h, s) {
+    let over = inde(x, y, w, h)
+    let c = LILLA
+    if over { c = LILLA_M }
+    round_rect(x, y, w, h, 8, c)
+    text(x + (w - text_width(s, 1)) / 2, y + int((h - 16) / 2), s, KNAP_TEKST, 1)
+    return over and clicked()
+}
+
+fn spinner(cx, cy) {
+    let dx = [0, 7, 10, 7, 0, -7, -10, -7]
+    let dy = [-10, -7, 0, 7, 10, 7, 0, -7]
+    let leder = int(tid * 10) % 8
+    for i in range(8) {
+        let alder = (leder - i + 8) % 8
+        circle(cx + dx[i], cy + dy[i], 3, ["#ffe14d", "#f5cf16", "#d8b410", "#b8980c", "#987c0a", "#786208", "#584806", "#3c3004"][alder])
+    }
+}
+
+fn stjerne(cx, cy, r, c) {
+    let pts = [[0.0, -1.0], [0.3, -0.33], [1.0, -0.3], [0.47, 0.17], [0.62, 0.92],
+               [0.0, 0.5], [-0.62, 0.92], [-0.47, 0.17], [-1.0, -0.3], [-0.3, -0.33]]
+    let p = []
+    for v in pts { p.push([cx + v[0] * r, cy + v[1] * r]) }
+    polygon(p, c)
+}
+
+fn minutter(sek) {
+    if sek == "" { return "" }
+    let m = int((int(sek) + 30) / 60)
+    if m < 1 { return "under 1 min" }
+    return "{m} min"
+}
+
+# ── hjælperen ────────────────────────────────────────────────────────
+fn start(argv) {
+    if HENT == "" {
+        sig(RØD, "Kan ikke finde drtv-mini/hent.py - sæt DRTV_HENT=/sti/til/hent.py")
+        return nil
+    }
+    let cmd = ["python3", HENT] + argv
+    return &($cmd < /dev/null > /dev/null 2> /dev/null)
+}
+
+fn sti_fil(sti) { return "{DATA}/side" + sti.replace("/", "_") + ".tsv" }
+
+fn nyt_kort(f) {
+    return {"type": f[1], "titel": f[2], "sti": f[3], "se": f[4], "url": f[5], "png": f[6],
+            "varighed": f[7], "om": f[8], "pic": -1, "linjer": []}
+}
+
+# læs en hentet side: R = ny række, I = et program i rækken
+fn læs_side(fil) {
+    if not exists(fil) { return nil }
+    let ls = read(fil).lines()
+    if ls.len == 0 { return nil }
+    let f0 = ls[0].split("\t")
+    if f0[0] == "ERR" {
+        let m = "DRTV svarede ikke."
+        if f0.len > 1 { m = f0[1] }
+        sig(RØD, m)
+        return nil
+    }
+    let ud = []
+    let r = nil
+    let k = 1
+    while k < ls.len {
+        let f = ls[k].split("\t")
+        if f[0] == "R" and f.len > 1 {
+            r = {"titel": f[1], "kort": [], "fra": 0}
+            ud.push(r)
+        } else if f[0] == "I" and f.len >= 9 and r != nil {
+            r.kort.push(nyt_kort(f))
+        }
+        k += 1
+    }
+    return ud
+}
+
+fn vis_fane(sti) {
+    fane = sti
+    visning = "hjem"
+    rul = 0
+    if sider.has(sti) {
+        rækker = sider[sti]
+        return nil
+    }
+    rækker = []
+    let gl = læs_side(sti_fil(sti))
+    if gl != nil {
+        rækker = gl
+        sider[sti] = gl
+        husk_til_søgning(sti)
+    }
+    opdater()
+}
+
+fn opdater() {
+    if job != nil { return nil }
+    job_sti = fane
+    job_fil = sti_fil(fane)
+    job = start(["side", fane, job_fil])
+    sig(LILLA_M, "Henter {fane} fra DRTV...")
+}
+
+fn husk_til_søgning(sti) {
+    let liste = []
+    for r in sider[sti] { for c in r.kort { liste.push(c) } }
+    alle_kort[sti] = liste
+    søg_q = "-"
+}
+
+# ── søgning (i alt det, der er hentet) ───────────────────────────────
+# regnes kun ud, når søgningen ændrer sig (ikke i hvert billede)
+fn søgeresultater() {
+    let q = søg.trim().lower()
+    if q == søg_q { return søg_svar }
+    let ud = []
+    let sete = {}
+    for sti in alle_kort.keys {
+        for c in alle_kort[sti] {
+            if c.titel.lower().contains(q) and not sete.has(c.sti) {
+                sete[c.sti] = true
+                ud.push(c)
+            }
+        }
+    }
+    søg_q = q
+    søg_svar = ud
+    return ud
+}
+
+# ── favoritter og "set" ─────────────────────────────────────────────
+fn fav_liste() {
+    let ud = []
+    if exists(FAV) {
+        for l in read(FAV).lines() {
+            let f = l.split("\t")
+            if f.len >= 4 { ud.push({"type": "show", "titel": f[0], "sti": f[1], "se": "", "url": f[3], "png": f[2], "varighed": "", "om": "", "pic": -1, "linjer": []}) }
+        }
+    }
+    return ud
+}
+
+fn er_fav(sti) {
+    for c in fav_liste() { if c.sti == sti { return true } }
+    return false
+}
+
+fn skift_fav(titel, sti, png, url) {
+    let behold = []
+    let fandt = false
+    if exists(FAV) {
+        for l in read(FAV).lines() {
+            let f = l.split("\t")
+            if f.len >= 2 and f[1] == sti { fandt = true } else if l != "" { behold.push(l) }
+        }
+    }
+    if not fandt {
+        behold.push("{titel}\t{sti}\t{png}\t{url}")
+        sig(GUL, "{titel} er føjet til MIN LISTE.")
+    } else {
+        sig(DÆMP, "{titel} er fjernet fra MIN LISTE.")
+    }
+    write(FAV, behold.join("\n") + "\n")
+}
+
+fn marker_set(se) {
+    if set_før.has(se) { return nil }
+    set_før[se] = true
+    append(SET, se + "\n")
+}
+
+# ── appens egen afspiller ────────────────────────────────────────────
+# hent.py stream finder adresserne på billede og lyd (+ danske undertekster).
+# Én ffmpeg spiller det hele i takt: billederne skrives som PPM til /dev/shm
+# (25 i sekundet), som appen tegner med blit(), og lyden går direkte ud i
+# højttalerne (PipeWire/Pulse). Pause fryser ffmpeg med freeze()/thaw() 🥶
+let VB = 1280 # billedet, som ffmpeg leverer det 
+let VH = 720
+let SHM = "/dev/shm/drtv-mini-{$(id -u).trim()}"
+let BILLEDE = "{SHM}/billede.ppm"
+let PPM_HOVED = "P6\n{VB} {VH}\n255\n".len
+let sp = {"titel": "", "se": "", "varighed": 0, "video": "", "lyd": "", "ut": "",
+          "tilstand": "", "job": nil, "url_job": nil, "buf": -1, "start": 0.0, "t0": -1.0,
+          "pause": false, "pause_t": 0.0, "pause_sum": 0.0, "vol": 100, "læs_t": 0.0, "mus_t": 3.0, "fra": "hjem", "mus": [0, 0], "synk": 0.0}
+
+fn afspil(se, titel, varighed) {
+    if se == "" { return nil }
+    stop_afspiller()
+    mkdir -p $SHM
+    sp.titel = titel
+    sp.se = se
+    sp.varighed = 0
+    if varighed != "" { sp.varighed = int(varighed) }
+    sp.tilstand = "henter"
+    sp.mus_t = 3.0
+    sp.fra = visning
+    visning = "spiller"
+    rm -f "{SHM}/stream.txt"
+    sp.url_job = start(["stream", "https://www.dr.dk/drtv" + se, "{SHM}/stream.txt", SHM])
+    marker_set(se)
+}
+
+# start ffmpeg fra sekund pos (også ved spoling, lyd og undertekster til/fra)
+fn spil_fra(pos) {
+    stop_ffmpeg()
+    rm -f $BILLEDE
+    let vf = "scale={VB}:{VH}:force_original_aspect_ratio=decrease,pad={VB}:{VH}:-1:-1"
+    if undertekster and sp.ut != "" and exists(sp.ut) { vf = vf + ",subtitles={sp.ut}" }
+    let ss = "{pos}"
+    let vol = "volume={sp.vol / 100.0}"
+    let cmd = ["ffmpeg", "-loglevel", "error", "-re", "-ss", ss, "-i", sp.video]
+        if sp.lyd != sp.video { cmd = cmd + ["-re", "-itsoffset", "{sp.synk}", "-ss", ss, "-i", sp.lyd] }
+    let lyd_in = "0:a"
+    if sp.lyd != sp.video { lyd_in = "1:a" }
+    cmd = cmd + ["-map", "0:v", "-vf", vf, "-r", "25", "-f", "image2", "-update", "1", "-atomic_writing", "1",
+                 "-pix_fmt", "rgb24", "-c:v", "ppm", "-y", BILLEDE,
+                 "-map", lyd_in, "-af", vol, "-f", "pulse", "-buffer_duration", "40", "DRTV Mini"]
+    let flog = "{SHM}/ffmpeg.log"
+    sp.job = &($cmd < /dev/null > /dev/null 2> $flog)
+    sp.start = pos
+    sp.t0 = -1.0
+    sp.pause = false
+    sp.pause_sum = 0.0
+    sp.tilstand = "spiller"
+}
+
+fn stop_ffmpeg() {
+    if sp.job != nil {
+        if running(sp.job) {
+            if sp.pause { thaw(sp.job) }
+            kill(sp.job, "TERM")
+        }
+        sp.job = nil
+    }
+}
+
+fn stop_afspiller() {
+    stop_ffmpeg()
+    if sp.url_job != nil and running(sp.url_job) { kill(sp.url_job, "TERM") }
+    sp.url_job = nil
+    if sp.buf >= 0 {
+        free_bytes(sp.buf)
+        sp.buf = -1
+    }
+    sp.tilstand = ""
+}
+
+# hvor langt vi er (sekunder)
+fn sp_pos() {
+    if sp.t0 < 0 { return sp.start }
+    let nu = tid
+    if sp.pause { nu = sp.pause_t }
+    return sp.start + (nu - sp.t0 - sp.pause_sum)
+}
+
+fn sp_pause() {
+    if sp.job == nil or not running(sp.job) { return nil }
+    if sp.pause {
+        thaw(sp.job)
+        sp.pause_sum += tid - sp.pause_t
+        sp.pause = false
+    } else {
+        freeze(sp.job)
+        sp.pause_t = tid
+        sp.pause = true
+    }
+}
+
+fn sp_spol(til) {
+    let p = max(0, int(til))
+    if sp.varighed > 0 { p = min(p, sp.varighed - 2) }
+    spil_fra(p)
+}
+
+fn tid_tekst(sek) {
+    let s = max(0, int(sek))
+    let m = int(s / 60)
+    let r = s % 60
+    if m >= 60 {
+        let t = int(m / 60)
+        let mm = m % 60
+        return "{t}:{mm:02}:{r:02}"
+    }
+    return "{m}:{r:02}"
+}
+
+fn opdater_afspiller(dt) {
+    if sp.tilstand == "henter" and sp.url_job != nil and not running(sp.url_job) {
+        sp.url_job = nil
+        let f = "{SHM}/stream.txt"
+        let ls = []
+        if exists(f) { ls = read(f).lines() }
+        if ls.len >= 3 and ls[0] == "OK" {
+            sp.video = ls[1]
+            sp.lyd = ls[2]
+            sp.ut = ""
+            if ls.len >= 4 { sp.ut = ls[3] }
+            spil_fra(0)
+        } else {
+            let m = "DRTV ville ikke give udsendelsen."
+            if ls.len > 0 and ls[0].starts_with("ERR") { m = ls[0].replace("ERR\t", "") }
+            sig(RØD, m)
+            sp.tilstand = "fejl"
+        }
+    }
+    if sp.tilstand != "spiller" { return nil }
+    # det nyeste billede fra ffmpeg (25 i sekundet)
+    sp.læs_t -= dt
+    if sp.læs_t <= 0 and not sp.pause and exists(BILLEDE) {
+        sp.læs_t = 0.035
+        let b = read_bytes(BILLEDE)
+        if bytes_len(b) >= PPM_HOVED + VB * VH * 3 {
+            if sp.buf >= 0 { free_bytes(sp.buf) }
+            sp.buf = b
+            if sp.t0 < 0 { sp.t0 = tid }
+        } else { free_bytes(b) }
+    }
+    if sp.job != nil and not running(sp.job) {
+        sp.job = nil
+        if sp.t0 < 0 {
+            let log = ""
+            if exists("{SHM}/ffmpeg.log") { log = read("{SHM}/ffmpeg.log").trim() }
+            if log == "" { log = "ffmpeg stoppede uden at vise noget." }
+            sig(RØD, klip(log.lines().last, W - 60))
+            sp.tilstand = "fejl"
+        } else { sp.tilstand = "slut" }
+    }
+}
+
+fn sp_knap(x, y, w, s) {
+    let over = inde(x, y, w, 36)
+    let bg = "#000000a0"
+    let tf = TEKST
+    if over {
+        bg = LILLA
+        tf = KNAP_TEKST
+    }
+    round_rect(x, y, w, 36, 10, bg)
+    text(x + (w - text_width(s, 2)) / 2, y + 2, s, tf, 2)
+    return over and clicked()
+}
+
+fn tegn_afspiller() {
+    clear("#000000")
+    # 16:9 midt i vinduet
+    let bw = W
+    let bh = int(W * 9 / 16)
+    let by = int((H - bh) / 2)
+    if sp.buf >= 0 { blit(sp.buf, PPM_HOVED, VB * 3, VB, VH, 24, 0, by, bw, bh) }
+    if sp.tilstand == "henter" or (sp.tilstand == "spiller" and sp.t0 < 0) {
+        spinner(W / 2, H / 2)
+        let s = "Henter {sp.titel}..."
+        text((W - text_width(s, 1)) / 2, H / 2 + 24, s, DÆMP, 1)
+    }
+    if sp.tilstand == "fejl" or sp.tilstand == "slut" {
+        let s = "Færdig! Esc for at gå tilbage · mellemrum for at se den igen"
+        if sp.tilstand == "fejl" { s = "Kunne ikke afspille - Esc for at gå tilbage" }
+        round_rect(W / 2 - 300, H / 2 - 30, 600, 60, 14, "#000000c0")
+        text((W - text_width(s, 1)) / 2, H / 2 - 8, s, TEKST, 1)
+    }
+    # knapperne vises, når musen bevæger sig (eller under pause)
+    if sp.mus_t <= 0 and not sp.pause and sp.tilstand == "spiller" and sp.t0 >= 0 { return nil }
+    rect(0, 0, W, 56, "#000000b0")
+    if sp_knap(16, 10, 110, "< TILBAGE") { luk_afspiller() }
+    text(144, 18, klip(sp.titel, W - 300), TEKST, 1)
+    let ut = "UT"
+    if not undertekster { ut = "ut" }
+    if sp_knap(W - 76, 10, 60, ut) { skift_ut() }
+    let ft = "FULD"
+    if fuld { ft = "VINDUE" }
+    if sp_knap(W - 196, 10, 110, ft) { skift_fuld() }
+    rect(0, H - 92, W, 92, "#000000b0")
+    let pos = sp_pos()
+    let px = 24
+    let pw = W - 48
+    let py = H - 82
+    round_rect(px, py, pw, 8, 4, "#ffffff40")
+    if sp.varighed > 0 {
+        let andel = min(1.0, pos / sp.varighed)
+        round_rect(px, py, int(pw * andel), 8, 4, LILLA)
+        circle(px + int(pw * andel), py + 4, 8, TEKST)
+        if inde(px, py - 10, pw, 28) and clicked() {
+            sp_spol((mouse()[0] - px) * sp.varighed / pw)
+        }
+    }
+    let pt = "II"
+    if sp.pause or sp.tilstand != "spiller" { pt = ">" }
+    if sp_knap(24, H - 56, 60, "-10") { sp_spol(pos - 10) }
+    if sp_knap(92, H - 56, 60, pt) {
+        if sp.tilstand == "slut" { spil_fra(0) } else { sp_pause() }
+    }
+    if sp_knap(160, H - 56, 60, "+10") { sp_spol(pos + 10) }
+    let tt = tid_tekst(pos)
+    if sp.varighed > 0 { tt = tt + " / " + tid_tekst(sp.varighed) }
+    if sp.synk != 0 { tt = tt + "   lyd {sp.synk} s" }
+    text(240, H - 48, tt, TEKST, 2)
+    if sp_knap(W - 220, H - 56, 50, "-") { skift_vol(-10) }
+    text(W - 160, H - 48, "{sp.vol}%", TEKST, 2)
+    if sp_knap(W - 76, H - 56, 50, "+") { skift_vol(10) }
+}
+
+fn skift_vol(d) {
+    sp.vol = max(0, min(200, sp.vol + d))
+    if sp.tilstand == "spiller" { sp_spol(sp_pos()) }
+}
+
+fn skift_ut() {
+    undertekster = not undertekster
+    if visning == "spiller" and sp.tilstand == "spiller" {
+        if undertekster and sp.ut == "" { sig(DÆMP, "Ingen danske undertekster til denne udsendelse.") }
+        sp_spol(sp_pos())
+    }
+}
+# J/K flytter lyden 0,1 sek. i forhold til billedet
+fn skift_synk(d) {
+    sp.synk = round((sp.synk + d) * 10) / 10.0
+    if sp.tilstand == "spiller" { sp_spol(sp_pos()) }
+}
+fn skift_fuld() {
+    fuld = not fuld
+    fullscreen(fuld)
+    smooth(fuld)
+}
+fn luk_afspiller() {
+    if fuld { skift_fuld() }
+    stop_afspiller()
+    visning = sp.fra
+    if visning == "" or visning == "spiller" { visning = "hjem" }
+}
+
+# til nødstilfælde: åbn i mpv (M)
+fn åbn_i_mpv() {
+    let cmd = ["mpv", "--force-window=immediate", "--title=DRTV Mini - {sp.titel}", "--slang=da,dan",
+               "--start={int(sp_pos())}", "https://www.dr.dk/drtv" + sp.se]
+    stop_afspiller()
+    &($cmd < /dev/null > /dev/null 2> /dev/null)
+    luk_afspiller()
+}
+
+# ── en serie ─────────────────────────────────────────────────────────
+let serie_klar = true      # false = seriens eget billede er på vej
+fn åbn_serie(titel, sti, png, url) {
+    serie = {"titel": titel, "om": "", "sti": sti, "png": png, "url": url, "pic": -1, "fav": er_fav(sti)}
+    if exists(png) { serie.pic = image(png) }
+    sæsoner = []
+    sæson = 0
+    serie_rul = 0
+    visning = "serie"
+    serie_fil = "{DATA}/serie" + sti.replace("/", "_") + ".tsv"
+    læs_serie()
+    serie_job = start(["serie", sti, serie_fil])
+}
+
+fn læs_serie() {
+    if not exists(serie_fil) { return false }
+    let ls = read(serie_fil).lines()
+    if ls.len == 0 { return false }
+    let f0 = ls[0].split("\t")
+    if f0[0] == "ERR" {
+        sig(RØD, "Kunne ikke hente serien fra DRTV.")
+        return true
+    }
+    if f0.len > 1 and f0[1] != "" { serie.titel = f0[1] }
+    if f0.len > 2 { serie.om = f0[2] }
+    if f0.len > 4 and f0[4] != "" and serie.png != f0[4] {
+        serie.url = f0[3]
+        serie.png = f0[4]
+        serie_klar = false
+    }
+    # behold billeder, der allerede er indlæst
+    let gamle = {}
+    for s in sæsoner { for a in s.afsnit { if a.pic >= 0 { gamle[a.png] = a.pic } } }
+    let ud = []
+    let s = nil
+    let færdig = true
+    let k = 1
+    while k < ls.len {
+        let f = ls[k].split("\t")
+        if f[0] == "S" and f.len > 1 {
+            s = {"titel": f[1], "afsnit": []}
+            ud.push(s)
+        } else if f[0] == "A" and f.len >= 8 and s != nil {
+            let pic = -1
+            if gamle.has(f[7]) { pic = gamle[f[7]] }
+            s.afsnit.push({"nr": f[1], "titel": f[2], "se": f[3], "varighed": f[4], "om": f[5], "url": f[6], "png": f[7], "pic": pic, "linjer": []})
+        } else if f[0] == "..." { færdig = false }
+        k += 1
+    }
+    sæsoner = ud
+    if sæson >= sæsoner.len { sæson = 0 }
+    return færdig
+}
+
+# ── billeder: bestil dem, man kan se, og indlæs ét ad gangen ─────────
+fn synlige_kort() {
+    let ud = []
+    if visning == "serie" {
+        if sæsoner.len > 0 { for a in sæsoner[sæson].afsnit { ud.push(a) } }
+        return ud
+    }
+    if visning == "mine" { return mine }
+    if søg.trim() != "" { return søgeresultater() }
+    for r in rækker {
+        let n = 0
+        for c in r.kort {
+            if n >= r.fra and n < r.fra + SYNLIGE + 2 { ud.push(c) }
+            n += 1
+        }
+    }
+    return ud
+}
+
+fn bestil_billeder(dt) {
+    ønske_t -= dt
+    if ønske_t > 0 { return nil }
+    ønske_t = 0.5
+    if billed_job != nil and running(billed_job) { return nil }
+    let ønsker = []
+    for c in synlige_kort() {
+        if ønsker.len < 40 and c.url != "" and not exists(c.png) { ønsker.push(c.url + "\t" + c.png) }
+    }
+    if visning == "serie" and serie.url != "" and serie.png != "" and not exists(serie.png) { ønsker.push(serie.url + "\t" + serie.png) }
+    if ønsker.len == 0 { return nil }
+    let tekst = ønsker.join("\n")
+    if tekst == sidste_ønske { return nil }
+    sidste_ønske = tekst
+    write("{DATA}/billed-ønsker.tsv", tekst + "\n")
+    billed_job = start(["billeder", "{DATA}/billed-ønsker.tsv"])
+}
+
+fn indlæs_billeder(dt) {
+    billed_t -= dt
+    if billed_t > 0 { return nil }
+    billed_t = 0.05
+    if not serie_klar and serie.png != "" and exists(serie.png) {
+        serie.pic = image(serie.png)
+        serie_klar = true
+        return nil
+    }
+    for c in synlige_kort() {
+        if c.pic < 0 and exists(c.png) {
+            c.pic = image(c.png)
+            return nil
+        }
+    }
+    if serie.pic < 0 and serie.png != "" and exists(serie.png) { serie.pic = image(serie.png) }
+}
+
+# ── tegning ──────────────────────────────────────────────────────────
+# 1 = klik (se/åbn), 2 = højreklik (hele serien)
+fn tegn_kort(c, x, y, må_klikke) {
+    let over = må_klikke and inde(x, y, KW, KH + 44)
+    if over { round_rect(x - 3, y - 3, KW + 6, KH + 6, 9, LILLA_M) }
+    if c.pic >= 0 { draw(c.pic, x, y, KW, KH) } else {
+        round_rect(x, y, KW, KH, 6, KORT)
+        if c.titel != "" { text(x + KW / 2 - 12, y + 30, c.titel.chars.first, DÆMP, 3) }
+    }
+    if c.se != "" and set_før.has(c.se) {
+        rect(x, y + KH - 4, KW, 4, GRØN)
+    }
+    if c.type == "show" or c.type == "season" {
+        round_rect(x + 6, y + 6, 54, 20, 10, "#000000c0")
+        text(x + 12, y + 8, "SERIE", TEKST, 1)
+    }
+    if c.linjer.len == 0 { c.linjer = ombryd(c.titel, KW, 2) }
+    for i in range(c.linjer.len) {
+        let f = DÆMP
+        if over { f = TEKST }
+        text(x, y + KH + 6 + i * 18, c.linjer[i], f, 1)
+    }
+    if over and right_clicked() { return 2 }
+    if over and clicked() { return 1 }
+    return 0
+}
+
+fn klik_kort(c, r) {
+    if r == 0 { return nil }
+    if c.type == "link" {
+        vis_fane(c.sti)
+        return nil
+    }
+    if c.type == "show" or c.type == "season" or r == 2 {
+        let sti = c.sti
+        if (c.type == "episode" or c.type == "program") and c.se != "" { sti = c.se }
+        åbn_serie(c.titel, sti, c.png, c.url)
+        return nil
+    }
+    afspil(c.se, c.titel, c.varighed)
+}
+
+fn tegn_hjem() {
+    let i_midt = mouse()[1] > TOP_H and mouse()[1] < H - BUND_H
+    if søg.trim() != "" or visning == "mine" {
+        let liste = mine
+        if visning != "mine" { liste = søgeresultater() }
+        let kol = 5
+        let x0 = int((W - kol * TRIN) / 2) + 6
+        let linjer = int((liste.len + kol - 1) / kol)
+        let maks = max(0, linjer * 160 + 40 - (H - BUND_H - TOP_H))
+        rul = max(0, min(maks, rul))
+        let valgt = nil
+        let vr = 0
+        for k in range(liste.len) {
+            let x = x0 + (k % kol) * TRIN
+            let y = TOP_H + 20 + int(k / kol) * 160 - rul
+            if y + 160 > TOP_H and y < H - BUND_H {
+                let r = tegn_kort(liste[k], x, y, i_midt)
+                if r > 0 {
+                    valgt = liste[k]
+                    vr = r
+                }
+            }
+        }
+        if liste.len == 0 {
+            let s = "Ingen programmer passer til \"{søg.trim()}\" - søgningen gælder de faner, du har åbnet."
+            if visning == "mine" { s = "MIN LISTE er tom - åbn en serie og tryk FØLG." }
+            text((W - text_width(s, 1)) / 2, TOP_H + 160, s, DÆMP, 1)
+        }
+        if valgt != nil { klik_kort(valgt, vr) }
+        return nil
+    }
+    let maks = max(0, rækker.len * RÆKKE_H + 20 - (H - BUND_H - TOP_H))
+    rul = max(0, min(maks, rul))
+    let valgt = nil
+    let vr = 0
+    for i in range(rækker.len) {
+        let r = rækker[i]
+        let y = TOP_H + 12 + i * RÆKKE_H - rul
+        if y + RÆKKE_H > TOP_H and y < H - BUND_H {
+            text(40, y, r.titel, TEKST, 2)
+            text(48 + text_width(r.titel, 2), y + 10, "{r.kort.len}", DÆMP, 1)
+            let x0 = 40
+            for k in range(r.kort.len) {
+                if k >= r.fra and k < r.fra + SYNLIGE {
+                    let rr = tegn_kort(r.kort[k], x0 + (k - r.fra) * TRIN, y + 38, i_midt)
+                    if rr > 0 {
+                        valgt = r.kort[k]
+                        vr = rr
+                    }
+                }
+            }
+            # bladr i rækken
+            if r.fra > 0 and i_midt {
+                if knap(W - 128, y, 40, 28, "<") { r.fra = max(0, r.fra - SYNLIGE) }
+            }
+            if r.fra + SYNLIGE < r.kort.len and i_midt {
+                if knap(W - 80, y, 40, 28, ">") { r.fra = min(r.kort.len - 1, r.fra + SYNLIGE) }
+            }
+        }
+    }
+    if rækker.len == 0 {
+        let s = "Henter fra DRTV..."
+        if job == nil { s = "Ingen programmer her endnu - tryk OPDATER." }
+        text((W - text_width(s, 1)) / 2, TOP_H + 160, s, DÆMP, 1)
+    }
+    if valgt != nil { klik_kort(valgt, vr) }
+}
+
+fn tegn_serie() {
+    # venstre: billede, titel, om og knapper
+    let px = 32
+    let stor = serie.pic
+    if stor < 0 and sæsoner.len > 0 and sæsoner[0].afsnit.len > 0 { stor = sæsoner[0].afsnit[0].pic }
+    if stor >= 0 { draw(stor, px, TOP_H + 16, 320, 180) } else { round_rect(px, TOP_H + 16, 320, 180, 8, KORT) }
+    let tl = ombryd(serie.titel, 320, 3)
+    for i in range(tl.len) { text(px, TOP_H + 208 + i * 30, tl[i], TEKST, 2) }
+    let oy = TOP_H + 214 + tl.len * 30
+    for l in ombryd(serie.om, 320, 7) {
+        text(px, oy, l, DÆMP, 1)
+        oy += 18
+    }
+    let fav = serie.fav
+    let ft = "FØLG"
+    if fav { ft = "FØLGER" }
+    if knap(px, H - BUND_H - 56, 150, 36, ft) {
+        skift_fav(serie.titel, serie.sti, serie.png, serie.url)
+        serie.fav = not serie.fav
+    }
+    if fav { stjerne(px + 136, H - BUND_H - 38, 8, GUL) }
+    if knap(px + 170, H - BUND_H - 56, 150, 36, "TILBAGE") { visning = "hjem" }
+    # højre: sæsoner og afsnit
+    let lx = 384
+    let lw = W - lx - 24
+    let cx = lx
+    for i in range(sæsoner.len) {
+        let t = klip(sæsoner[i].titel, 160)
+        let w = text_width(t, 1) + 28
+        if cx + w < W - 24 {
+            if chip(cx, TOP_H + 14, w, t, i == sæson) {
+                sæson = i
+                serie_rul = 0
+            }
+        }
+        cx += w + 8
+    }
+    if sæsoner.len == 0 {
+        if serie_job != nil { text(lx, TOP_H + 60, "Henter afsnittene fra DRTV...", DÆMP, 1) }
+        else { text(lx, TOP_H + 60, "Ingen afsnit fundet.", DÆMP, 1) }
+        return nil
+    }
+    let afsnit = sæsoner[sæson].afsnit
+    let y0 = TOP_H + 56
+    let rh = 92
+    let maks = max(0, afsnit.len * rh - (H - BUND_H - y0))
+    serie_rul = max(0, min(maks, serie_rul))
+    let i_liste = mouse()[1] > y0 and mouse()[1] < H - BUND_H
+    let valgt = nil
+    for k in range(afsnit.len) {
+        let a = afsnit[k]
+        let y = y0 + k * rh - serie_rul
+        if y + rh > y0 and y < H - BUND_H {
+            let over = i_liste and inde(lx, y, lw, rh - 8)
+            let bg = KORT
+            if over { bg = KORT_VARM }
+            round_rect(lx, y, lw, rh - 8, 8, bg)
+            if a.pic >= 0 { draw(a.pic, lx + 6, y + 6, 128, 72) } else { rect(lx + 6, y + 6, 128, 72, LINJE) }
+            if set_før.has(a.se) { rect(lx + 6, y + 74, 128, 4, GRØN) }
+            let t = a.titel
+            if a.nr != "" { t = "{a.nr}. {t}" }
+            text(lx + 148, y + 10, klip(t, lw - 250), TEKST, 1)
+            text(lx + lw - 12 - text_width(minutter(a.varighed), 1), y + 10, minutter(a.varighed), DÆMP, 1)
+            if a.linjer.len == 0 { a.linjer = ombryd(a.om, lw - 164, 2) }
+            for i in range(a.linjer.len) { text(lx + 148, y + 34 + i * 18, a.linjer[i], DÆMP, 1) }
+            if over and clicked() { valgt = a }
+        }
+    }
+    if valgt != nil { afspil(valgt.se, "{serie.titel} - {valgt.titel}", valgt.varighed) }
+}
+
+# en DRTV-adresse fra browseren: afspil den, eller åbn serien
+fn åbn_adresse(a) {
+    let s = a.trim()
+    if not s.contains("/drtv/") {
+        sig(RØD, "Det ligner ikke en DRTV-adresse (dr.dk/drtv/...).")
+        return nil
+    }
+    let sti = "/" + s.split("/drtv/")[1].split("?")[0]
+    if sti.starts_with("/serie/") or sti.starts_with("/saeson/") {
+        åbn_serie("", sti, "", "")
+    } else {
+        afspil(sti, sti.split("/").last, "")
+    }
+}
+
+fn tegn_top() {
+    rect(0, 0, W, TOP_H - 8, TOP)
+    rect(0, TOP_H - 8, W, 2, LILLA)
+    round_rect(24, 16, 64, 34, 8, LILLA)
+    text(32, 20, "DRTV", KNAP_TEKST, 2)
+    text(100, 16, "Mini", TEKST, 3)
+    text(26, 64, "DRTV i Dash", DÆMP, 1)
+    let ingen = søg.trim() == ""
+    let x = 220
+    for f in FANER {
+        let w = text_width(f[0], 1) + 30
+        if chip(x, 22, w, f[0], visning == "hjem" and fane == f[1] and ingen) {
+            søg = ""
+            textbox_set("søg", "", false)
+            vis_fane(f[1])
+        }
+        x += w + 8
+    }
+    if chip(x, 22, 100, "MIN LISTE", visning == "mine") {
+        søg = ""
+        textbox_set("søg", "", false)
+        mine = fav_liste()
+        visning = "mine"
+        rul = 0
+    }
+    let ut = "UNDERTEKST: TIL"
+    if not undertekster { ut = "UNDERTEKST: FRA" }
+    if chip(x + 108, 22, 90, "KREABIX", visning == "serie" and serie.sti == "/serie/kreabix_372190") {
+        åbn_serie("Kreabix", "/serie/kreabix_372190", "", "")
+    }
+    if chip(x + 206, 22, 106, "SMØLFERNE", visning == "serie" and serie.sti == "/serie/smoelferne_307018") {
+        åbn_serie("Smølferne", "/serie/smoelferne_307018", "", "")
+    }
+    if chip(x + 320, 22, 150, ut, undertekster) { skift_ut() }
+    if knap(W - 120, 20, 96, 32, "OPDATER") {
+        if visning == "serie" { serie_job = start(["serie", serie.sti, serie_fil]) } else { opdater() }
+    }
+    if visning != "serie" {
+        let st = textbox("søg", 220, 60, 400, {"h": 30, "r": 8, "tom": "Søg i programmerne...",
+            "bund": KORT, "kant": LINJE, "fokus": LILLA, "tekst": TEKST, "dæmp": DÆMP, "markering": "#f5cf1660"})
+        if st != søg {
+            søg = st
+            rul = 0
+            if visning == "mine" { visning = "hjem" }
+        }
+    }
+    if job != nil or serie_job != nil or (billed_job != nil and running(billed_job)) { spinner(W - 144, 36) }
+}
+
+fn tegn_bund() {
+    rect(0, H - BUND_H, W, BUND_H, TOP)
+    rect(0, H - BUND_H, W, 1, LINJE)
+    let a = textbox("adr", 24, H - BUND_H + 8, 620, {"h": 30, "r": 8, "tom": "Indsæt en adresse fra dr.dk/drtv og tryk Enter...",
+        "bund": KORT, "kant": LINJE, "fokus": LILLA, "tekst": TEKST, "dæmp": DÆMP, "markering": "#f5cf1660"})
+    adr = a
+    if (knap(652, H - BUND_H + 8, 60, 30, "SE") or (pressed("enter") and focused("adr"))) and adr.trim() != "" {
+        åbn_adresse(adr)
+    }
+    if besked_t > 0 {
+        text(24, H - 20, klip(besked, W - 48), besked_farve, 1)
+    } else {
+        text(24, H - 20, "Klik: se programmet · højreklik: hele serien · U: undertekster · Esc: tilbage", DÆMP, 1)
+    }
+}
+
+# ── start ────────────────────────────────────────────────────────────
+if which("ffmpeg") == nil or which("yt-dlp") == nil { sig(RØD, "ffmpeg eller yt-dlp mangler - installer dem med: sudo pacman -S ffmpeg yt-dlp") }
+vis_fane("/ultra")
+
+let skud = env("DRTV_SKUD", "")
+let skud_n = 0
+
+while frame() {
+    let dt = min(delta(), 0.05)
+    tid += dt
+    if besked_t > 0 { besked_t -= dt }
+    let skriver = focused("søg") or focused("adr")
+    if visning == "spiller" {
+        let mp = mouse()
+        if mp[0] != sp.mus[0] or mp[1] != sp.mus[1] or clicked() { sp.mus_t = 3.0 }
+        sp.mus = mp
+        sp.mus_t -= dt
+        if pressed("esc") { luk_afspiller() }
+        else if pressed("space") {
+            if sp.tilstand == "slut" { spil_fra(0) } else { sp_pause() }
+        }
+        else if pressed("left") { sp_spol(sp_pos() - 10) }
+        else if pressed("right") { sp_spol(sp_pos() + 30) }
+        else if pressed("up") { skift_vol(10) }
+        else if pressed("down") { skift_vol(-10) }
+        else if pressed("u") { skift_ut() }
+        else if pressed("f") { skift_fuld() }
+        else if pressed("j") { skift_synk(-0.1) }
+        else if pressed("k") { skift_synk(0.1) }
+        else if pressed("m") { åbn_i_mpv() }
+        opdater_afspiller(dt)
+        if visning == "spiller" { tegn_afspiller() }
+        continue
+    }
+    if pressed("esc") {
+        if skriver {
+            textbox_set("søg", "", false)
+            søg = ""
+        } else if visning != "hjem" { visning = "hjem" } else { break }
+    }
+    if pressed("u") and not skriver { skift_ut() }
+    # job i baggrunden
+    if job != nil and not running(job) {
+        let ny = læs_side(job_fil)
+        if ny != nil {
+            sider[job_sti] = ny
+            husk_til_søgning(job_sti)
+            if fane == job_sti { rækker = ny }
+            let n = 0
+            for r in ny { n += r.kort.len }
+            sig(GRØN, "{n} programmer i {ny.len} rækker.")
+        }
+        job = nil
+    }
+    # serien læses et par gange i sekundet, mens hjælperen arbejder
+    serie_t -= dt
+    if serie_job != nil and serie_t <= 0 {
+        serie_t = 0.5
+        let klar = not running(serie_job)
+        læs_serie()
+        if klar { serie_job = nil }
+    }
+    let hjul = wheel()
+    if visning == "serie" {
+        serie_rul -= hjul * 80
+        if key("down") and not skriver { serie_rul += 12 }
+        if key("up") and not skriver { serie_rul -= 12 }
+    } else {
+        rul -= hjul * 80
+        if key("down") and not skriver { rul += 12 }
+        if key("up") and not skriver { rul -= 12 }
+    }
+    bestil_billeder(dt)
+    indlæs_billeder(dt)
+    clear(BG)
+    if visning == "serie" { tegn_serie() } else { tegn_hjem() }
+    tegn_top()
+    tegn_bund()
+    if skud != "" {
+        skud_n += 1
+        if skud_n == 300 {
+            screenshot(skud)
+            break
+        }
+    }
+}
+
+# luk ffmpeg, hvis vinduet lukkes midt i en udsendelse
+stop_afspiller()

@@ -599,6 +599,7 @@ const HJAELP: [_](str, str) = [
 	("blit", "blit(buf, adr, række_bytes, bredde, højde, format, x, y [, w, h]) — pixels fra en bytes()-buffer; format 15 (PS1), 24 eller 32"),
 	("stream_pcm", "stream_pcm(buf, adr, frames) — 16-bit stereo (44100 Hz) fra en bytes()-buffer ud i højttalerne"),
 	("fullscreen", "fullscreen(true/false) — fuld skærm; tegnefladen skaleres op (kun SDL2 endnu)"),
+	("smooth", "smooth(true/false) — blød opskalering i fuld skærm (video) eller skarpe pixels (spil, standard)"),
 	("window_size", "window_size(b, h) — vinduets størrelse på skærmen; tegnefladen skaleres med"),
 	("pad_name", "pad_name() — controllerens navn, fx \"DualSense Wireless Controller\", eller \"\""),
 	("pad_button", "pad_button(n) — true mens knap n holdes (DualSense: 0 kryds 1 cirkel 2 trekant 3 firkant …)"),

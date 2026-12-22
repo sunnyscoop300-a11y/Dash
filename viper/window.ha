@@ -229,6 +229,14 @@ case let be: *sdl_backend => yield sdl_fullscreen(be, on);
 case => yield false;
 };
 
+// How the canvas is scaled up (full screen or a bigger window): smooth
+// (linear, nice for video and photos) or sharp pixels (nearest, the default,
+// nice for pixel art). Returns false when the backend can't (only SDL2 can).
+export fn set_smooth(win: *window, on: bool) bool = match (win.be) {
+case let be: *sdl_backend => yield sdl_smooth(be, on);
+case => yield false;
+};
+
 // Makes the window w×h on screen (the canvas is scaled to fit). Returns
 // false when the backend can't do it yet (only SDL2 can for now).
 export fn set_window_size(win: *window, w: int, h: int) bool = match (win.be) {

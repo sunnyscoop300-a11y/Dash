@@ -376,7 +376,7 @@ fn tcall(c: *e_call) ty = {
 	case "pad_name" => return t(T_STR);
 	case "pad_axis" => return t(T_INT);
 	case "window", "frame", "button", "clicked", "right_clicked", "mouse_down", "key", "pressed",
-		"fullscreen", "window_size", "pad_button" =>
+		"fullscreen", "smooth", "window_size", "pad_button" =>
 		return t(T_BOOL);
 	case "text_width", "wheel", "width", "height", "image", "sound", "sound_file" => return t(T_INT);
 	case "delta" => return t(T_FLOAT);

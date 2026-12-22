@@ -15,3 +15,4 @@ fn sdl_icon(be: *sdl_backend, img: *image) void = void;
 fn sdl_cursor(be: *sdl_backend, on: bool) void = void;
 fn sdl_fullscreen(be: *sdl_backend, on: bool) bool = false;
 fn sdl_size(be: *sdl_backend, w: int, h: int) bool = false;
+fn sdl_smooth(be: *sdl_backend, on: bool) bool = false;

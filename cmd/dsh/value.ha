@@ -198,3 +198,15 @@ fn io_ok(r: (size | io::error)) void = {
 fn close(f: io::file) void = {
 	match (io::close(f)) { case => void; };
 };
+
+// Ét tegn som tekst. De almindelige (ASCII) laves kun én gang og genbruges,
+// så "for c in række" i fx FISH OUT's pixel-fisk ikke æder hukommelse ved
+// hvert billede. (Dash smider aldrig tekster væk, så de kan trygt deles.)
+let ascii_tegn: [128]str = [""...];
+
+fn tegn_str(r: rune) str = {
+	const c = r: u32;
+	if (c >= 128) return strings::fromrunes([r])!;
+	if (ascii_tegn[c] == "") ascii_tegn[c] = strings::fromrunes([r])!;
+	return ascii_tegn[c];
+};

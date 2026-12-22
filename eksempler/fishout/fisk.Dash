@@ -426,7 +426,7 @@ fn skala(type) {
 
 fn ny_fisk() {
     let y = VAND + 50 + random(BUND - VAND - 110)
-    let type = fisk_type(y - VAND - 50)
+    let type = guld_fisk(fisk_type(y - VAND - 50))
     let højre = random(2) == 0
     let f = {"type": type, "y": y, "v": fart(type) + random(40), "højre": højre, "x": 0, "b": form(type)[0].len * skala(type), "h": form(type).len * skala(type)}
     if højre { f["x"] = -f["b"] - random(200) } else { f["x"] = W + random(200) }

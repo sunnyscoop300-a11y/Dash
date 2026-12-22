@@ -1,0 +1,15 @@
+SHISUAS SHOP i FISH OUT — læg dine Veruca-billeder her (PNG med gennemsigtig baggrund).
+Mangler et billede, tegner spillet en pladsholder i stedet.
+
+  shop-baggrund.png     960×640   Shisuas butik (hele skærmen)
+  shisua-shop.png       200×300   Shisua bag disken
+  scc-ikon.png          32×32     SCC-mønten
+  stang-kulfiber.png    64×64     ikon i shoppen
+  stang-shisua.png      64×64     ikon i shoppen
+  krog-bred.png         64×64     ikon i shoppen
+  krog-guld.png         64×64     ikon i shoppen
+
+Outfits ligger i ../fisker/ og findes automatisk:
+  luna-<outfit>-0.png … luna-<outfit>-4.png   114×111, samme stillinger som luna-0..4
+  nina-<outfit>-0.png … nina-<outfit>-5.png   116×174, samme stillinger som nina-0..5
+  (fx luna-jul-0.png … luna-jul-4.png → "LUNA FINN - JUL" i shoppen)
